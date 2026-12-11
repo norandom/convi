@@ -61,7 +61,7 @@
   - Observable completion: `cargo test` unit suite is green
   - _Boundary: tests/cli.rs_
   - _Requirements: 3.1, 4.2, 4.3, 5.1, 5.3, 5.4_
-- [ ] 6.2 (P) Integration tests (`tests/mp3.rs`, `tests/mp4.rs`): MP3 happy path probed with symphonia; MP4 round-trip via symphonia MP4 demuxer (video+audio preserved, vorbis becomes LPCM); audio-only WebM succeeds to MP3 and fails to MP4; video-only WebM succeeds to MP4 and fails to MP3; missing file, non-WebM input, unknown extension via the built binary; partial-output cleanup on failure
+- [x] 6.2 (P) Integration tests (`tests/mp3.rs`, `tests/mp4.rs`): MP3 happy path probed with symphonia; MP4 round-trip via symphonia MP4 demuxer (video+audio preserved, vorbis becomes LPCM); audio-only WebM succeeds to MP3 and fails to MP4; video-only WebM succeeds to MP4 and fails to MP3; missing file, non-WebM input, unknown extension via the built binary; partial-output cleanup on failure
   - Observable completion: `cargo test --test mp3 --test mp4` is green, including all error cases
   - _Boundary: tests/mp3.rs, tests/mp4.rs_
   - _Depends: 5.2_
