@@ -57,7 +57,7 @@
   - _Requirements: 4.1, 4.3, 5.3, 5.4_
 
 - [ ] 6. Validation: automated tests
-- [ ] 6.1 Unit tests (`tests/cli.rs`): output-extension inference, error-to-exit-code mapping (stderr only, stdout clean), MP4 box serialization, MP3 frame header sanity
+- [x] 6.1 Unit tests (`tests/cli.rs`): output-extension inference, error-to-exit-code mapping (stderr only, stdout clean), MP4 box serialization, MP3 frame header sanity
   - Observable completion: `cargo test` unit suite is green
   - _Boundary: tests/cli.rs_
   - _Requirements: 3.1, 4.2, 4.3, 5.1, 5.3, 5.4_

@@ -99,22 +99,70 @@ fn part_path(output: &Path) -> PathBuf {
     PathBuf::from(part)
 }
 
-/// Assert `bytes` is a real MP3 stream: the 0xFF frame-sync byte at
-/// offset 0 carrying the MPEG-1 Layer III sync bits (§2.1 — an MP3
-/// file, not a stub or an empty shell). The full frame-by-frame
-/// contract is the MP3 pipeline's own suite's to pin; the CLI level
-/// proves the wired binary delivered the user an MP3 at all.
-fn assert_mp3_sync(bytes: &[u8]) {
+/// Assert `bytes` is a real, complete MP3 stream — task 6.1's "MP3
+/// frame header sanity" at the observable CLI boundary (§2.1).
+///
+/// Every frame must carry the MPEG-1 Layer III sync (`0xFF` +
+/// `0b111_11_01_x`), the design's CBR 192 kbps (bitrate index 11) and
+/// 44.1 kHz sample-rate bits (design.md, Technology Stack), a stereo
+/// or joint-stereo channel mode, and the Layer III frame length
+/// 144 × 192 kbps / 44.1 kHz (+ padding) — and the frames must tile
+/// the delivered file exactly, so a truncated write, appended
+/// garbage, or a mis-framed region cannot pass. The encoder's own
+/// suite (`src/mp3.rs`) walks its output the same way and pins the
+/// LAME-tag and decode round trip; the dispatcher's suite
+/// (`src/convert.rs`) walks `convert()`'s output. Before task 6.1,
+/// the CLI level checked only the first frame's two sync bytes —
+/// this walk extends that sanity check over the end product the
+/// built binary actually delivered the user.
+fn assert_valid_cbr192_44k1_stereo_mp3(bytes: &[u8]) {
     assert!(!bytes.is_empty(), "an MP3 output must be non-empty (§2.1)");
-    assert_eq!(
-        bytes[0], 0xFF,
-        "an MP3 stream starts with the 0xFF sync byte"
-    );
-    assert_eq!(
-        bytes[1] & 0xFE,
-        0xFA,
-        "the first frame must carry the MPEG-1 Layer III sync bits (0b111_11_01_x); got {:#04x}",
-        bytes[1]
+    let mut offset = 0;
+    let mut frame_count = 0;
+    while offset < bytes.len() {
+        assert!(
+            bytes.len() - offset >= 4,
+            "truncated frame header at byte {offset}"
+        );
+        let [sync0, sync1, config, mode_byte] = [
+            bytes[offset],
+            bytes[offset + 1],
+            bytes[offset + 2],
+            bytes[offset + 3],
+        ];
+        assert_eq!(sync0, 0xFF, "frame sync at byte {offset}");
+        assert_eq!(
+            sync1 & 0xFE,
+            0xFA,
+            "MPEG-1 Layer III sync bits at byte {offset}: {sync1:#04x}"
+        );
+        assert_eq!(
+            config >> 4,
+            11,
+            "frame at byte {offset} must carry the design's CBR 192 kbps (bitrate index 11)"
+        );
+        assert_eq!(
+            (config >> 2) & 0x3,
+            0,
+            "frame at byte {offset} must carry the 44.1 kHz sample-rate bits"
+        );
+        assert!(
+            mode_byte >> 6 <= 1,
+            "frame at byte {offset} must be stereo or joint stereo; got mode {}",
+            mode_byte >> 6
+        );
+        let padding = (config >> 1) & 0x1;
+        let len = 144 * 192 * 1000 / 44_100 + padding as usize;
+        assert!(
+            offset + len <= bytes.len(),
+            "frame at byte {offset} runs past the end of the file"
+        );
+        offset += len;
+        frame_count += 1;
+    }
+    assert!(
+        frame_count >= 3,
+        "a real conversion must deliver the Info tag frame plus at least two audio frames; got {frame_count}"
     );
 }
 
@@ -283,9 +331,11 @@ fn version_flag_prints_crate_version_and_exits_zero() {
 }
 
 /// (a) Task 5.2 observable, MP3 side — the wired binary converts
-/// `opus+vp9.webm` to an `.mp3` output: exit 0 (§5.3), a non-empty valid
-/// MP3 at the exact output path (§2.1, §2.3), silence on both streams
-/// (§5.4), and no `.part` file left behind (§5.2).
+/// `opus+vp9.webm` to an `.mp3` output: exit 0 (§5.3), a valid CBR
+/// 192 kbps MP3 at the exact output path whose frames tile the file
+/// exactly (§2.1, §2.3 — task 6.1's frame-header sanity over the
+/// delivered end product), silence on both streams (§5.4), and no
+/// `.part` file left behind (§5.2).
 #[test]
 fn mp3_conversion_exits_zero_and_writes_a_valid_mp3() {
     let dir = scratch_dir("mp3-happy");
@@ -309,7 +359,7 @@ fn mp3_conversion_exits_zero_and_writes_a_valid_mp3() {
         "a successful run must not write to stderr; stderr was:\n{stderr}"
     );
     let bytes = bytes.expect("the output file must exist at the exact path given (§2.3, task 5.2)");
-    assert_mp3_sync(&bytes);
+    assert_valid_cbr192_44k1_stereo_mp3(&bytes);
     assert!(
         !part_left,
         "a successful conversion must leave no .part file behind (§5.2)"

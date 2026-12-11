@@ -2026,6 +2026,174 @@ mod tests {
         );
     }
 
+    /// design.md, Testing Strategy (Unit Tests) — "MP4 box
+    /// serialization: `boxes.rs` writes well-formed ftyp/moov/mdat
+    /// for each supported sample entry (vp08/vp09/av01/opus/sowt)".
+    ///
+    /// Four of the five entries are pinned inside a complete file
+    /// some reader parses back: `vp09` and `Opus` by
+    /// [`minimal_progressive_file_round_trips_through_mp4_core`]
+    /// here, `vp08` and `sowt` by the task 4.2 remux tests over the
+    /// `vorbis+vp8` fixture. The fifth — `av01` — is byte-pinned as
+    /// a standalone entry by
+    /// [`av01_sample_entry_matches_the_spec_wire_form`] but had never
+    /// been placed inside a file, and no committed fixture carries
+    /// AV1, so no other suite would ever cover it (task 6.2's
+    /// symphonia round trip included). This test closes that gap: a
+    /// minimal video-only file whose one track is an `av01` sample
+    /// entry serializes through the same public builders as
+    /// [`minimal_file`], tiles exactly under the size walk, and
+    /// parses back through mp4-core's reader — which whitelists the
+    /// `av01` entry as video in its own dimension reader — with the
+    /// AV1 dimensions, the complete sample table, and the embedded
+    /// `av1C` intact.
+    #[test]
+    fn av01_video_file_round_trips_through_mp4_core() {
+        /// The AV1 track of the file under test: one `av01` sample
+        /// entry plus a two-sample table, in the same shape
+        /// [`vp09_video_trak`] builds for the vp09 round trip.
+        fn av01_trak(chunk_offsets: &[u32]) -> Result<Box_, ConviError> {
+            let config = Av1Config {
+                seq_profile: 0,
+                seq_level_idx_0: 0,
+                seq_tier_0: false,
+                high_bitdepth: false,
+                twelve_bit: false,
+                monochrome: false,
+                chroma_subsampling_x: false,
+                chroma_subsampling_y: false,
+                chroma_sample_position: 0,
+                initial_presentation_delay_present: false,
+                initial_presentation_delay_minus_one: 0,
+                config_obus: vec![0x0A, 0x0B, 0x01, 0x00, 0x09, 0x00, 0x00, 0x00],
+            };
+            let stbl = stbl_box(vec![
+                stsd_box(vec![av01_sample_entry(320, 240, &config)?])?,
+                stts_box(&[(2, 45_000)])?,
+                stss_box(&[1])?,
+                stsc_box(&[(1, 2, 1)])?,
+                stsz_box(&[5, 3])?,
+                stco_box(chunk_offsets)?,
+            ])?;
+            let minf = minf_box(vmhd_box()?, stbl)?;
+            let mdia = mdia_box(mdhd_box(90_000, 90_000)?, hdlr_box(*b"vide")?, minf)?;
+            trak_box(
+                tkhd_box(
+                    1,
+                    1000,
+                    TrackKind::Video {
+                        width: 320,
+                        height: 240,
+                    },
+                )?,
+                mdia,
+            )
+        }
+
+        // The same two-pass build minimal_file() uses: a probe moov
+        // with zeroed chunk offsets measures where mdat's payload
+        // starts, then the real moov writes offsets pointing into it.
+        let ftyp = ftyp_box(*b"isom", 512, &[*b"isom", *b"iso2", *b"mp42"]).expect("ftyp builds");
+        let moov_probe = moov_box(
+            mvhd_box(1000, 1000, 2).expect("mvhd builds"),
+            vec![av01_trak(&[0, 0]).expect("the av01 trak builds")],
+        )
+        .expect("moov builds");
+        let mdat_data_start =
+            u32::try_from(ftyp.encoded_len() + moov_probe.encoded_len() + 8).expect("file fits");
+        let moov = moov_box(
+            mvhd_box(1000, 1000, 2).expect("mvhd builds"),
+            vec![av01_trak(&[mdat_data_start, mdat_data_start + 5]).expect("the av01 trak builds")],
+        )
+        .expect("moov builds");
+        assert_eq!(
+            moov.encoded_len(),
+            moov_probe.encoded_len(),
+            "filling the chunk offsets must not change any box size"
+        );
+
+        let payload = vec![0xA5; 8]; // two (dummy) AV1 samples: 5 + 3 bytes
+        let mut file = ftyp.to_bytes();
+        file.extend_from_slice(&moov.to_bytes());
+        file.extend_from_slice(&mdat_box(payload.clone()).expect("mdat builds").to_bytes());
+
+        // The size walk: the top level is the progressive order and
+        // every box declares exactly the bytes it spans.
+        let top = walk_boxes(&file);
+        let kinds: Vec<BoxType> = top.iter().map(|(kind, _)| *kind).collect();
+        assert_eq!(kinds, vec![*b"ftyp", *b"moov", *b"mdat"]);
+
+        // The semantic round trip through mp4-core's reader.
+        let parsed = Mp4File::parse(&file).expect("mp4-core must parse the av01 file");
+        assert_eq!(parsed.tracks.len(), 1, "one video track and nothing else");
+        let track = &parsed.tracks[0];
+        assert_eq!(track.handler, HandlerType::Video);
+        assert_eq!(track.header.track_id, 1);
+        assert!(track.header.enabled && track.header.in_movie);
+        assert_eq!(track.media.timescale, 90_000, "the video media timescale");
+        assert_eq!(
+            parsed.movie.as_ref().expect("mvhd parsed").timescale,
+            1000,
+            "the movie timescale"
+        );
+
+        // Dimensions: mp4-core's reader must treat the av01 entry as
+        // video and read its width/height out of the entry payload.
+        let top_level = parse_boxes(&file).expect("top boxes parse");
+        let moov = &top_level[1];
+        assert_eq!(
+            read_video_dimensions_in(moov),
+            Some((320, 240)),
+            "mp4-core reads the av01 sample entry as a video track"
+        );
+
+        // The sample table: complete, two samples resolving into the
+        // mdat at the stco offsets.
+        let stbl = moov
+            .children_of(*b"trak")
+            .first()
+            .expect("the av01 trak")
+            .child(*b"mdia")
+            .expect("mdia")
+            .child(*b"minf")
+            .expect("minf")
+            .child(*b"stbl")
+            .expect("stbl");
+        let table = read_sample_table(stbl).expect("the av01 sample table reads");
+        assert!(table.is_complete(), "every sample is placed");
+        assert_eq!(table.sample_count, 2);
+        assert_eq!(table.durations, vec![45_000, 45_000]);
+        assert_eq!(table.sizes, vec![5, 3]);
+        assert_eq!(
+            table.sample_bytes(0, &file),
+            Some(&payload[0..5]),
+            "the stco offsets resolve av01 sample 0 inside mdat"
+        );
+        assert_eq!(
+            table.sample_bytes(1, &file),
+            Some(&payload[5..8]),
+            "the stco offsets resolve av01 sample 1 inside mdat"
+        );
+
+        // The embedded av1C: a plain box (not a full box), the
+        // config's wire form intact at the fixed offset after the
+        // visual fields.
+        let stsd = stbl.child(*b"stsd").expect("stsd");
+        assert_eq!(stsd.children.len(), 1);
+        let entry = &stsd.children[0];
+        assert_eq!(entry.box_type, *b"av01");
+        let av1c = parse_boxes(&entry.payload[78..]).expect("embedded av1C parses");
+        assert_eq!(av1c.len(), 1);
+        assert_eq!(av1c[0].box_type, *b"av1C");
+        assert_eq!(
+            av1c[0].payload,
+            vec![
+                0x81, 0x00, 0x00, 0x00, 0x0A, 0x0B, 0x01, 0x00, 0x09, 0x00, 0x00, 0x00
+            ],
+            "marker|version 0x81, profile 0/level 0, no presentation delay, the config OBUs"
+        );
+    }
+
     /// The size-recomputation guarantee, asserted off the wire with no
     /// parser at all: every box declares exactly the bytes it spans,
     /// every container equals 8 + the sum of its children, and the
