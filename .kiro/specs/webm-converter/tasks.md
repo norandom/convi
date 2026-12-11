@@ -4,7 +4,7 @@
 - [x] 1.1 Create the Cargo crate at the repo root: `Cargo.toml` (binary name `convi`), `Cargo.lock`, pinned `rust-toolchain.toml`, `.gitignore` for `target/` and `dist/`, plus a stub `src/main.rs` so the crate has a buildable target
   - Observable completion: `cargo build --release` succeeds and produces `target/release/convi`
   - _Requirements: 6.1_
-- [ ] 1.2 Add pure-Rust dependencies only: `clap` (derive), `symphonia` (mkv/webm format + opus/vorbis/pcm codec features), `rubato`, `rusty_mp3`, `mp4-core` or `iso_bmff`, `thiserror`; add a `cargo tree`-based audit (script + unit test) that fails if any ffmpeg/libav*/gstreamer/lame-related crate or native media lib appears
+- [x] 1.2 Add pure-Rust dependencies only: `clap` (derive), `symphonia` (mkv/webm format + opus/vorbis/pcm codec features), `rubato`, `rusty_mp3`, `mp4-core` or `iso_bmff`, `thiserror`; add a `cargo tree`-based audit (script + unit test) that fails if any ffmpeg/libav*/gstreamer/lame-related crate or native media lib appears
   - Observable completion: `cargo tree` output is clean and the audit test passes
   - _Requirements: 6.4_
 - [ ] 1.3 CLI skeleton: `clap` derive `Args` with positional input/output in `src/cli.rs` plus a minimal `src/main.rs` that parses args (1.3 owns arg parsing in main.rs; 1.4 adds exit-code mapping; 5.2 does final wiring)
@@ -85,3 +85,10 @@
   - _Boundary: ci/ Dagger module_
   - _Depends: 7.1_
   - _Requirements: 6.4_
+
+## Implementation Notes
+- Symphonia 0.6.1 has no `opus` feature; Opus decode comes from `symphonia-opus` 0.1.3 (pure Rust, MPL-2.0, forbid(unsafe)). Task 3.1 must build a custom `CodecRegistry` (Symphonia defaults + Opus registered at `Tier::Fallback`).
+- rusty_mp3 API (v1.2.5): `Mp3Encoder::new(Mp3EncoderConfig { bitrate_kbps: 192, .. })`, `push_pcm_f32(rate, channels, interleaved)`, drain via `next_packet` handling `Error::Again`/`Error::Eof`, `finish()` writes the LAME-tag gapless frame. First push fixes 44.1 kHz stereo MPEG-1 Layer III.
+- mp4-core 0.3.2 chosen over iso_bmff (generic `leaf`/`container`/`full_box_container_box` primitives; iso_bmff's Muxer Codec enum lacks VP8 and LPCM/sowt). Added with `features = ["std"]`.
+- Task 6.2 must add symphonia `mp3` + `isomp4` features (or a dev-dependency) in its own boundary for output probing — expected, not drift.
+- scripts/audit_deps.sh `-sys` rule is deliberately over-strict; it would false-positive on a Windows host tree (clap's target-gated windows-sys, an OS console binding, not a media component). CI audit (task 7.3) runs in the Linux container, so this is latent only.
