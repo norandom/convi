@@ -651,9 +651,11 @@ pub fn vpcC_box(config: &VpConfig) -> Result<Box_, ConviError> {
 
 /// The AV1 codec configuration an `av1C` box carries (AOM "AV1 Codec
 /// ISO Media File Format Binding" v1.2.0 §2.3.4: every field SHALL
-/// equal its Sequence Header OBU value). WebM hands the remux a
-/// sequence header OBU as AV1 CodecPrivate; task 4.2 fills the fixed
-/// fields from it and passes the OBU bytes as `config_obus`.
+/// equal its Sequence Header OBU value). WebM hands the remux the
+/// track's config OBUs as AV1 CodecPrivate — bare, or behind the
+/// 4-byte `AV1CodecConfigurationRecord` real muxers write; task 4.2
+/// fills the fixed fields from the parsed sequence header and passes
+/// the OBU bytes as `config_obus`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Av1Config {
     /// `seq_profile` from the sequence header (3 bits on the wire).

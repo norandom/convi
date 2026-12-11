@@ -825,8 +825,11 @@ impl VideoPlan {
 
         // The WebM CodecPrivate, which symphonia files as tagged
         // extra data. VP9: the 2-byte profile/level pair. AV1: the
-        // sequence header OBUs, parsed now (the muxer's av1C needs
-        // the parsed fields and the OBUs verbatim).
+        // config OBUs, parsed now (the muxer's av1C needs the parsed
+        // fields and the OBUs verbatim) — either bare, as the Matroska
+        // binding specifies, or behind a 4-byte
+        // AV1CodecConfigurationRecord, as the muxers behind real
+        // captures write them (see [`av1_private_obus`]).
         let vp9_profile_level = match flavor {
             VideoFlavor::Vp9 => {
                 match params
@@ -858,7 +861,8 @@ impl VideoPlan {
                                 .to_owned(),
                         )
                     })?;
-                let sequence = av1_sequence_header(&private.data)?;
+                let (config_obus, initial_presentation_delay) = av1_private_obus(&private.data);
+                let sequence = av1_sequence_header(config_obus)?;
                 let config = Av1Config {
                     seq_profile: sequence.profile,
                     seq_level_idx_0: sequence.level_idx_0,
@@ -870,11 +874,13 @@ impl VideoPlan {
                     chroma_subsampling_y: sequence.subsampling_y,
                     chroma_sample_position: sequence.chroma_sample_position,
                     // The presentation delay is a property of the
-                    // first decoded frames this remux cannot know;
-                    // the field is optional, so it stays absent.
-                    initial_presentation_delay_present: false,
-                    initial_presentation_delay_minus_one: 0,
-                    config_obus: private.data.to_vec(),
+                    // first decoded frames this remux cannot know —
+                    // unless a configuration record in the
+                    // CodecPrivate states it, which is the one shape
+                    // that does.
+                    initial_presentation_delay_present: initial_presentation_delay.is_some(),
+                    initial_presentation_delay_minus_one: initial_presentation_delay.unwrap_or(0),
+                    config_obus: config_obus.to_vec(),
                 };
                 (Some(config), sequence.reduced_still_picture_header)
             }
@@ -1517,6 +1523,32 @@ struct Av1Sequence {
     /// `reduced_still_picture_header` — also decides how a frame
     /// OBU's header reads (see [`av1_is_keyframe`]).
     reduced_still_picture_header: bool,
+}
+
+/// The config OBUs and presentation delay inside a WebM AV1 track's
+/// CodecPrivate. The Matroska binding specifies bare config OBUs,
+/// but the muxers behind real captures (YouTube's among them) store
+/// the full MP4-style `AV1CodecConfigurationRecord` there instead:
+/// marker(1)|version(7) = 0x81, then the profile/level, tier/bitdepth/
+/// monochrome/subsampling, and presentation-delay bytes, then the
+/// config OBUs (AOM AV1 ISOBMFF binding §2.3.1). No OBU header ever
+/// sets its top bit — the AV1 forbidden_bit — so that bit tells the
+/// two shapes apart. The delay is `Some(minus_one)` only for a
+/// configuration record whose `initial_presentation_delay_present`
+/// flag is set.
+fn av1_private_obus(codec_private: &[u8]) -> (&[u8], Option<u8>) {
+    let (&record, rest) = match codec_private.split_first() {
+        Some(split) => split,
+        None => return (codec_private, None),
+    };
+    if record != 0x81 {
+        return (codec_private, None);
+    }
+    let delay = match rest.get(2) {
+        Some(&byte) if byte & 0x10 != 0 => Some(byte & 0x0F),
+        _ => None,
+    };
+    (rest.get(3..).unwrap_or(&[]), delay)
 }
 
 /// Parse the AV1 sequence header out of a WebM track's CodecPrivate
@@ -2811,6 +2843,52 @@ mod tests {
         let mut packet = vec![0x12, 0x00];
         packet.extend_from_slice(&frame_obu(0x00));
         assert!(av1_is_keyframe(&packet, false));
+    }
+
+    /// A CodecPrivate shaped the way the muxers behind real captures
+    /// write it — the 4-byte `AV1CodecConfigurationRecord` in front of
+    /// the sequence-header OBU — splits into the record's config OBUs
+    /// and presentation delay, and parses to fields that agree with
+    /// the record (AOM AV1 ISOBMFF binding §2.3.4). The record's
+    /// marker bit is the OBU forbidden_bit: parsing the private as
+    /// bare OBUs fails on it, which is exactly how the real-world
+    /// validation run (task 6.3) surfaced the shape. The bytes are a
+    /// real YouTube AV1 capture's CodecPrivate (3840x2160, profile 0,
+    /// level_idx 12, 8-bit 4:2:0, no delay).
+    #[test]
+    fn av1_codec_private_with_config_record_prefix_parses() {
+        let private: &[u8] = &[
+            0x81, 0x0C, 0x0C, 0x00, // AV1CodecConfigurationRecord
+            0x0A, 0x0F, // sequence-header OBU with a size field: 15 bytes
+            0x00, 0x00, 0x00, 0x62, 0xEF, 0xBF, 0xE1, 0xBC, 0xC2, 0xFD, 0x10, 0x10, 0x10, 0x10,
+            0x40,
+        ];
+        let (obus, delay) = av1_private_obus(private);
+        assert_eq!(obus.len(), 17, "the record's 4 bytes are stripped");
+        assert_eq!(delay, None, "the record's delay flag is clear");
+        let sequence =
+            av1_sequence_header(obus).expect("the real capture's sequence header must parse");
+        assert_eq!(sequence.profile, 0);
+        assert_eq!(sequence.level_idx_0, 12, "the record's level agrees");
+        assert!(!sequence.tier_0);
+        assert!(!sequence.high_bitdepth);
+        assert!(!sequence.monochrome);
+        assert!(
+            sequence.subsampling_x && sequence.subsampling_y,
+            "the record's 4:2:0 agrees"
+        );
+        assert!(!sequence.reduced_still_picture_header);
+
+        // A record that states a presentation delay hands it through.
+        let (obus, delay) = av1_private_obus(&[0x81, 0x0C, 0x0C, 0x13, 0x0A, 0x01, 0x00]);
+        assert_eq!(obus, &[0x0A, 0x01, 0x00]);
+        assert_eq!(delay, Some(3), "the delay nibble is minus-one");
+
+        // A bare-OBUs CodecPrivate (the fixtures' shape) is untouched.
+        let bare = [0x12, 0x00, 0x0A, 0x01, 0x00];
+        let (obus, delay) = av1_private_obus(&bare);
+        assert_eq!(obus, bare.as_slice());
+        assert_eq!(delay, None);
     }
 
     // -- time and sample conversions --------------------------------------

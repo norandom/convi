@@ -1,0 +1,32 @@
+# Real-World Validation (Task 6.3)
+
+- **Date**: 2026-12-11
+- **Binary**: `cargo build --release` from master (AV1 CodecPrivate fix included; MP3 outputs predate the fix, which touches only the MP4 remux)
+- **Input set**: 7 real YouTube captures in `~/Downloads/Career/` (50–144 MB, all AV1 3840x2160 + Opus 48 kHz, files kept local and not committed)
+- **Scratch outputs**: `/tmp/convi63/out/` (scratch only, not committed)
+- **Probes**: `ffprobe` (independent of the crate's dependencies); one `ffmpeg -v error` 10 s decode sanity pass on an MP4 output
+
+## Results — all 14 conversions exit 0 and probe correctly
+
+| Source (duration s) | → MP3 exit / time | MP3 probe | → MP4 exit / time | MP4 probe |
+|---|---|---|---|---|
+| Former COO Explains Why Experience Stops Raising Your Pay (612.048) | 0 / 10 s | mp3, 44.1 kHz, 191.7 kbps, 612.04 s | 0 / 1 s | av1 3840x2160 + opus 48 kHz, 612.04 s |
+| Former COO： What Companies Decide Before a Reorganization (784.608) | 0 / 13 s | mp3, 44.1 kHz, 191.7 kbps, 784.60 s | 0 / <1 s | av1 + opus, 784.59 s |
+| Former COO： Why Leadership Calls Your Work Important... (809.128) | 0 / 14 s | mp3, 44.1 kHz, 191.9 kbps, 809.12 s | 0 / 1 s | av1 + opus, 809.12 s |
+| Former Executive Explains Why Your Résumé Stops Working After 50. (494.308) | 0 / 8 s | mp3, 44.1 kHz, 191.7 kbps, 494.30 s | 0 / <1 s | av1 + opus, 494.29 s |
+| The 5 Career Moves Everyone Over 40 Must Make Now! (633.468) | 0 / 11 s | mp3, 44.1 kHz, 191.7 kbps, 633.46 s | 0 / <1 s | av1 + opus, 633.46 s |
+| The Biggest Lie About AI and Jobs (696.608) | 0 / 12 s | mp3, 44.1 kHz, 191.7 kbps, 696.60 s | 0 / <1 s | av1 + opus, 696.59 s |
+| The Signs There's No Real Future for You Where You Are (536.168) | 0 / 10 s | mp3, 44.1 kHz, 191.7 kbps, 536.16 s | 0 / <1 s | av1 + opus, 536.17 s |
+
+- Every conversion's stderr is empty; every output's duration matches its source within ~10 ms.
+- All 7 MP3 outputs probe as `mp3`, 44.1 kHz stereo, ~192 kbps CBR (target bitrate).
+- All 7 MP4 outputs probe as `mov,mp4,...` with the AV1 3840x2160 video track and the Opus 48 kHz audio track preserved.
+- `ffmpeg -v error -i <mp4> -t 10 -f null -` reports no decode errors (rc 0).
+
+## Defect found and fixed during this validation
+
+**All 7 MP4 conversions initially failed** with `error: failed to build the MP4 output: a forbidden AV1 OBU header bit is set` (exit 1, no output file). Root cause: the real captures' WebM CodecPrivate does not carry bare config OBUs (the Matroska-binding shape the fixtures use) but the full MP4-style 4-byte `AV1CodecConfigurationRecord` (`marker|version = 0x81`, profile/level, tier/bitdepth/monochrome/subsampling, presentation-delay byte) in front of the config OBUs — as written by the muxers behind real YouTube downloads. The record's marker bit is the AV1 OBU forbidden_bit, so the OBU walk over the CodecPrivate rejected it before the first packet was read.
+
+**Fix** (`src/mp4/mod.rs`, `av1_private_obus`): detect the configuration record by its `0x81` first byte (no OBU header ever sets the top bit), strip the 4-byte prefix, parse the sequence header from the remaining config OBUs, carry the record's `initial_presentation_delay` into the `av1C` when present, and pass the stripped OBUs as the `av1C` `configOBUs`. Bare-OBUs CodecPrivate (the fixtures' shape) is untouched. Regression test `av1_codec_private_with_config_record_prefix_parses` pins the parse with the real capture's 21-byte CodecPrivate (profile 0, level_idx 12, 8-bit 4:2:0) plus the delay-present and bare-OBUs shapes. No fixture exists with this shape — the unit test carries the real-world bytes.
+
+After the fix, all 14 conversions pass as recorded above; the full `cargo test` suite (107 tests) is green and `cargo clippy --all-targets` is clean.
