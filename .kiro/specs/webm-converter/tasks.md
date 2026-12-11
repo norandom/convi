@@ -15,7 +15,7 @@
   - Observable completion: a unit test maps every error variant to exit 1 + stderr message, and stdout remains empty
   - _Boundary: error framework (error.rs, main.rs exit-code mapping)_
   - _Requirements: 5.1, 5.3, 5.4_
-- [ ] 1.5 Commit small sample WebM files under `tests/fixtures/` (vp9+opus, vp8+vorbis, opus-only, vp9-only; official/CC0 sample media)
+- [x] 1.5 Commit small sample WebM files under `tests/fixtures/` (vp9+opus, vp8+vorbis, opus-only, vp9-only; official/CC0 sample media)
   - Observable completion: a throwaway probe using symphonia directly (independent of `src/webm.rs`, which does not exist yet) confirms each fixture opens as WebM with the expected streams
   - _Requirements: 1.1, 2.1, 3.1_
 
@@ -51,7 +51,7 @@
   - _Boundary: Converter dispatch (convert.rs)_
   - _Requirements: 2.3, 4.2, 4.3, 5.2_
 - [ ] 5.2 Explicit integration task: wire `main()` to parse args, run `convert()`, map the result to the exit code
-  - Observable completion: `convi tests/fixtures/vp9-opus.webm /tmp/out.mp3` exits 0 and `/tmp/out.mp3` is a non-empty valid MP3; `convi fixture.webm out.xyz` exits 2 without reading the input
+  - Observable completion: `convi tests/fixtures/opus+vp9.webm /tmp/out.mp3` exits 0 and `/tmp/out.mp3` is a non-empty valid MP3; `convi fixture.webm out.xyz` exits 2 without reading the input
   - _Boundary: CLI (main.rs, cli.rs) wired to Converter dispatch_
   - _Depends: 3.2, 4.2_
   - _Requirements: 4.1, 4.3, 5.3, 5.4_
@@ -92,3 +92,4 @@
 - mp4-core 0.3.2 chosen over iso_bmff (generic `leaf`/`container`/`full_box_container_box` primitives; iso_bmff's Muxer Codec enum lacks VP8 and LPCM/sowt). Added with `features = ["std"]`.
 - Task 6.2 must add symphonia `mp3` + `isomp4` features (or a dev-dependency) in its own boundary for output probing — expected, not drift.
 - scripts/audit_deps.sh `-sys` rule is deliberately over-strict; it would false-positive on a Windows host tree (clap's target-gated windows-sys, an OS console binding, not a media component). CI audit (task 7.3) runs in the Linux container, so this is latent only.
+- Fixture names (task 1.5): tests/fixtures/{opus+vp9.webm, vorbis+vp8.webm, opus-only.webm, vp9-only.webm} + SOURCES.md (keep SOURCES.md with the binaries: two fixtures are CC BY and need the attribution strings). Symphonia probe suite: tests/fixtures_probe.rs.
