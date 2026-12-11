@@ -20,7 +20,7 @@
   - _Requirements: 1.1, 2.1, 3.1_
 
 - [ ] 2. WebM demux layer (`src/webm.rs`)
-- [ ] 2.1 Implement `WebmInput`: open a file, discover audio/video streams and their codecs via symphonia; missing/unreadable/non-WebM input maps to the existing `Io`/`InvalidWebm` variants. Not parallel: uses fixtures from 1.5 (covered by ordering)
+- [x] 2.1 Implement `WebmInput`: open a file, discover audio/video streams and their codecs via symphonia; missing/unreadable/non-WebM input maps to the existing `Io`/`InvalidWebm` variants. Not parallel: uses fixtures from 1.5 (covered by ordering)
   - Observable completion: opening each fixture lists the correct audio/video streams; opening a non-WebM file fails with `InvalidWebm`
   - _Boundary: WebmInput_
   - _Requirements: 1.1, 1.2, 1.3_

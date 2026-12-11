@@ -1,0 +1,479 @@
+//! WebM input handling of `convi` (requirements.md §1).
+//!
+//! [`WebmInput`] is the converter's demux boundary (design.md,
+//! "Components and Interfaces" — WebmInput service interface): it opens a
+//! local file, lets symphonia's format probe claim it, and exposes the
+//! audio and video streams the WebM container carries (§1.1). Opening maps
+//! every failure onto the crate-wide `ConviError` vocabulary (task 1.4)
+//! instead of introducing an error type of its own:
+//!
+//! * a missing or unreadable input — `File::open` fails, the opened handle
+//!   is a directory, or reading during the probe fails — surfaces as
+//!   `ConviError::Io`, folding the `io::Error` in through the `#[from]`
+//!   conversion (§1.2; design.md "Error Handling" — Input row);
+//! * a file no registered format reader recognizes, or one claimed by a
+//!   reader other than the Matroska/WebM reader, is not a valid WebM
+//!   container and surfaces as `ConviError::InvalidWebm` (§1.3).
+//!
+//! Both variants carry a user-facing diagnostic and exit 1 in `main`, so
+//! the stderr-and-non-zero-exit contract of §1.2 and §1.3 holds for either
+//! kind of failure.
+//!
+//! Task 2.1 scope: opening and stream discovery only. No packet is read:
+//! `next_packet` iteration is added by this module's first consumers — the
+//! audio decode (task 3.1) and the remux (task 4.2) — inside their own
+//! boundaries. No decoder is registered or needed either: probing and
+//! track enumeration exercise the format reader only, the same contract
+//! task 1.5's probe suite (`tests/fixtures_probe.rs`) pins on the
+//! committed fixtures.
+//!
+//! The module's API has no caller outside its tests yet: `main`'s skeleton
+//! (task 1.4) does not read input, and the pipelines that will — tasks
+//! 3.1 and 4.2 — have not landed. Until then every item below would be
+//! dead code in a non-test build, so the module carries a temporary
+//! `allow(dead_code)` — the same interim state `error.rs` documents for
+//! the error vocabulary; lift it when task 3.1 first calls `open`.
+#![allow(dead_code)]
+
+use std::fs::File;
+use std::io;
+use std::path::Path;
+
+use symphonia::core::codecs::{CodecId, CodecParameters};
+use symphonia::core::errors::Error as SymphoniaError;
+use symphonia::core::formats::probe::Hint;
+use symphonia::core::formats::{FormatOptions, FormatReader, Track, TrackType};
+use symphonia::core::io::MediaSourceStream;
+use symphonia::core::meta::MetadataOptions;
+
+use crate::error::ConviError;
+
+/// The media type of one input stream (§1.1): audio or video.
+///
+/// The converter's pipelines handle audio and video only — subtitle tracks
+/// are out of scope (design.md "Out of Boundary") — so this enum has no
+/// subtitle variant, and [`WebmInput::streams`] skips tracks that are
+/// neither audio nor video.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub(crate) enum MediaType {
+    /// An audio stream, e.g. Opus or Vorbis (§1.1).
+    Audio,
+    /// A video stream, e.g. VP8 or VP9 (§1.1).
+    Video,
+}
+
+/// One discovered input stream: its media type and its codec (§1.1).
+///
+/// `codec` is symphonia's owned codec identifier
+/// (`symphonia::core::codecs::CodecId`, an enum over the audio and video
+/// codec IDs of symphonia 0.6), so callers can pattern-match the concrete
+/// codec — e.g. Opus vs. Vorbis — without a second lookup.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub(crate) struct StreamInfo {
+    /// Whether the stream is audio or video.
+    pub(crate) media_type: MediaType,
+    /// The codec symphonia identified for the stream.
+    pub(crate) codec: CodecId,
+}
+
+/// An opened WebM input, ready for stream discovery (§1.1).
+///
+/// Holds symphonia's format reader over the opened file, so the pipelines
+/// of tasks 3.1 and 4.2 can extend this module with packet iteration over
+/// the same reader instead of re-opening the file.
+pub(crate) struct WebmInput {
+    /// The format reader symphonia's probe selected for the container.
+    reader: Box<dyn FormatReader>,
+}
+
+impl WebmInput {
+    /// Open `path` as a WebM container (§1.1).
+    ///
+    /// Opening is the full extent of this module's I/O: symphonia's
+    /// format probe reads the container header and enumerates its tracks;
+    /// no packet is decoded or extracted here.
+    ///
+    /// Failures map onto the crate's error vocabulary:
+    ///
+    /// * `ConviError::Io` — the file does not exist or cannot be read
+    ///   (§1.2): opening it, stat-ing the opened handle, or reading during
+    ///   the probe fails with an `io::Error`, which the `#[from]`
+    ///   conversion folds into `Io`.
+    /// * `ConviError::InvalidWebm` — the file is not a valid WebM
+    ///   container (§1.3): no registered format reader claims its bytes,
+    ///   or a reader other than the Matroska/WebM reader does.
+    pub(crate) fn open(path: &Path) -> Result<WebmInput, ConviError> {
+        // A missing or permission-denied path fails here with an
+        // `io::Error`, which `?` folds into `ConviError::Io` through the
+        // `#[from]` conversion (§1.2; design.md "Error Handling").
+        let source = File::open(path)?;
+
+        // A directory opens successfully on Unix but can never be read as
+        // a file, and the probe would only surface that as an opaque "no
+        // suitable format reader" — so fail it here, as the input-access
+        // failure of §1.2 it is. (`metadata` itself failing is an `Io`
+        // failure the same way.)
+        if source.metadata()?.is_dir() {
+            return Err(ConviError::Io(io::Error::new(
+                io::ErrorKind::IsADirectory,
+                "the input path is a directory",
+            )));
+        }
+
+        let stream = MediaSourceStream::new(Box::new(source), Default::default());
+
+        // Hint the WebM extension, like the fixture probe suite: WebM is
+        // the only accepted input format (§1.1), so the path's actual
+        // extension carries no information for the probe.
+        let mut hint = Hint::new();
+        hint.with_extension("webm");
+
+        let reader = symphonia::default::get_probe()
+            .probe(
+                &hint,
+                stream,
+                FormatOptions::default(),
+                MetadataOptions::default(),
+            )
+            .map_err(|error| match error {
+                // Reading failed while probing the container: the input
+                // exists but cannot be read (§1.2).
+                SymphoniaError::IoError(read) => ConviError::Io(read),
+                // No registered format reader claims these bytes: the file
+                // is not a valid WebM container (§1.3). The detail is the
+                // probe's own account, e.g. "unsupported feature: core
+                // (probe): no suitable format reader found".
+                other => ConviError::InvalidWebm {
+                    detail: other.to_string(),
+                },
+            })?;
+
+        // The probe claimed the bytes; require the Matroska/WebM reader to
+        // be the one that did, so no other registered format can pass as
+        // WebM input (§1.3). Task 1.5's probe suite pins the same
+        // invariant on the fixtures.
+        if reader.format_info().short_name != "matroska" {
+            return Err(ConviError::InvalidWebm {
+                detail: format!(
+                    "recognized as the `{}` container",
+                    reader.format_info().short_name
+                ),
+            });
+        }
+
+        Ok(WebmInput { reader })
+    }
+
+    /// The container's audio and video streams with their codecs (§1.1).
+    ///
+    /// One [`StreamInfo`] per audio or video track whose codec symphonia
+    /// could determine. Tracks of other kinds (subtitle tracks are out of
+    /// scope, design.md "Out of Boundary") and tracks without usable codec
+    /// parameters are skipped: they are not streams this converter can
+    /// process. The order follows the container's track order.
+    pub(crate) fn streams(&self) -> Vec<StreamInfo> {
+        self.reader
+            .tracks()
+            .iter()
+            .filter_map(|track| {
+                Some(StreamInfo {
+                    media_type: media_type_of(track)?,
+                    codec: codec_of(track)?,
+                })
+            })
+            .collect()
+    }
+
+    /// The container's first audio track, if it has one (§1.1).
+    ///
+    /// The track the MP3 pipeline decodes (task 3.1). A clone of
+    /// symphonia's track record — enough state for decoder setup, and
+    /// cheap: the packets themselves are still read through this module's
+    /// reader, not carried in the record.
+    pub(crate) fn audio_track(&self) -> Option<Track> {
+        self.track_of(TrackType::Audio)
+    }
+
+    /// The container's first video track, if it has one (§1.1).
+    ///
+    /// The track whose packets the MP4 pipeline passes through unchanged
+    /// (task 4.2).
+    pub(crate) fn video_track(&self) -> Option<Track> {
+        self.track_of(TrackType::Video)
+    }
+
+    /// The container's first track of `track_type`, if it has one (§1.1).
+    ///
+    /// The shared body of [`WebmInput::audio_track`] and
+    /// [`WebmInput::video_track`]: a container carries at most one stream
+    /// per pipeline in this converter's scope, so the first track of the
+    /// type is the one.
+    fn track_of(&self, track_type: TrackType) -> Option<Track> {
+        self.reader
+            .tracks()
+            .iter()
+            .find(|track| track.track_type() == Some(track_type))
+            .cloned()
+    }
+}
+
+/// The media type of a track, if it is one this converter handles.
+///
+/// `None` for subtitle tracks — out of scope (design.md "Out of
+/// Boundary") — and for tracks the reader could not classify.
+fn media_type_of(track: &Track) -> Option<MediaType> {
+    match track.track_type() {
+        Some(TrackType::Audio) => Some(MediaType::Audio),
+        Some(TrackType::Video) => Some(MediaType::Video),
+        _ => None,
+    }
+}
+
+/// The codec a track carries, if the format reader determined it.
+///
+/// `None` when the reader could not populate the track's codec parameters:
+/// such a track is unusable, so [`WebmInput::streams`] skips it.
+fn codec_of(track: &Track) -> Option<CodecId> {
+    match &track.codec_params {
+        Some(CodecParameters::Audio(params)) => Some(CodecId::Audio(params.codec)),
+        Some(CodecParameters::Video(params)) => Some(CodecId::Video(params.codec)),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::ErrorKind;
+    use std::path::PathBuf;
+
+    use symphonia::core::codecs::audio::well_known::{CODEC_ID_OPUS, CODEC_ID_VORBIS};
+    use symphonia::core::codecs::video::well_known::{CODEC_ID_VP8, CODEC_ID_VP9};
+
+    /// Path of a committed fixture (task 1.5) relative to the crate root:
+    /// `env!("CARGO_MANIFEST_DIR")` is the only stable anchor a unit test
+    /// has into the source tree.
+    fn fixture_path(name: &str) -> PathBuf {
+        [env!("CARGO_MANIFEST_DIR"), "tests", "fixtures", name]
+            .iter()
+            .collect()
+    }
+
+    /// A scratch path unique to this test run, under the system temp dir.
+    ///
+    /// The process id separates concurrent test runs, the per-test `tag`
+    /// separates the tests within one run — no new dev-dependency (e.g.
+    /// `tempfile`) is needed for this; task 2.1 adds none.
+    fn temp_path(tag: &str) -> PathBuf {
+        std::env::temp_dir().join(format!("convi-webm-{}-{tag}", std::process::id()))
+    }
+
+    /// The `WebmInput::open` failure for `path`.
+    ///
+    /// `expect_err` is unavailable here — its `Ok` value must implement
+    /// `Debug`, and `WebmInput` holds a format reader that does not — so
+    /// this helper turns an unexpected success into the same panic an
+    /// `expect` would produce.
+    fn open_failure(path: &Path) -> ConviError {
+        match WebmInput::open(path) {
+            Ok(_) => panic!("opening {} must fail", path.display()),
+            Err(error) => error,
+        }
+    }
+
+    /// Assert `actual` lists exactly the expected streams, in any order:
+    /// the container's track order is not part of the contract (task
+    /// 1.5's probe suite asserts the same way).
+    fn assert_streams(actual: Vec<StreamInfo>, expected: &[StreamInfo]) {
+        assert_eq!(
+            actual.len(),
+            expected.len(),
+            "expected exactly the streams {expected:?}, got {actual:?}"
+        );
+        for stream in expected {
+            assert!(
+                actual.contains(stream),
+                "expected exactly the streams {expected:?}, got {actual:?}"
+            );
+        }
+    }
+
+    /// §1.1 — opening `opus+vp9.webm` discovers exactly one VP9 video
+    /// stream and one Opus audio stream, and the track accessors hand out
+    /// exactly those two tracks (design.md "WebmInput":
+    /// `audio_track()`, `video_track()`).
+    #[test]
+    fn opening_opus_vp9_lists_one_vp9_video_and_one_opus_audio_stream() {
+        let input = WebmInput::open(&fixture_path("opus+vp9.webm"))
+            .expect("the opus+vp9 fixture must open as WebM");
+
+        assert_streams(
+            input.streams(),
+            &[
+                StreamInfo {
+                    media_type: MediaType::Video,
+                    codec: CodecId::Video(CODEC_ID_VP9),
+                },
+                StreamInfo {
+                    media_type: MediaType::Audio,
+                    codec: CodecId::Audio(CODEC_ID_OPUS),
+                },
+            ],
+        );
+
+        assert_eq!(
+            input.audio_track().and_then(|track| codec_of(&track)),
+            Some(CodecId::Audio(CODEC_ID_OPUS)),
+            "audio_track() must hand out the Opus track of the fixture"
+        );
+        assert_eq!(
+            input.video_track().and_then(|track| codec_of(&track)),
+            Some(CodecId::Video(CODEC_ID_VP9)),
+            "video_track() must hand out the VP9 track of the fixture"
+        );
+    }
+
+    /// §1.1 — opening `vorbis+vp8.webm` discovers exactly one VP8 video
+    /// stream and one Vorbis audio stream, and the track accessors hand
+    /// out exactly those two tracks.
+    #[test]
+    fn opening_vorbis_vp8_lists_one_vp8_video_and_one_vorbis_audio_stream() {
+        let input = WebmInput::open(&fixture_path("vorbis+vp8.webm"))
+            .expect("the vorbis+vp8 fixture must open as WebM");
+
+        assert_streams(
+            input.streams(),
+            &[
+                StreamInfo {
+                    media_type: MediaType::Video,
+                    codec: CodecId::Video(CODEC_ID_VP8),
+                },
+                StreamInfo {
+                    media_type: MediaType::Audio,
+                    codec: CodecId::Audio(CODEC_ID_VORBIS),
+                },
+            ],
+        );
+
+        assert_eq!(
+            input.audio_track().and_then(|track| codec_of(&track)),
+            Some(CodecId::Audio(CODEC_ID_VORBIS)),
+            "audio_track() must hand out the Vorbis track of the fixture"
+        );
+        assert_eq!(
+            input.video_track().and_then(|track| codec_of(&track)),
+            Some(CodecId::Video(CODEC_ID_VP8)),
+            "video_track() must hand out the VP8 track of the fixture"
+        );
+    }
+
+    /// §1.1 — opening audio-only `opus-only.webm` discovers a single Opus
+    /// audio stream and no video stream; the MP4 pipeline's no-video
+    /// failure on it (§3.3) is task 4.2's `NoVideoStream`, built on this
+    /// accessor.
+    #[test]
+    fn opening_opus_only_lists_a_single_opus_audio_stream() {
+        let input = WebmInput::open(&fixture_path("opus-only.webm"))
+            .expect("the opus-only fixture must open as WebM");
+
+        assert_streams(
+            input.streams(),
+            &[StreamInfo {
+                media_type: MediaType::Audio,
+                codec: CodecId::Audio(CODEC_ID_OPUS),
+            }],
+        );
+
+        assert_eq!(
+            input.audio_track().and_then(|track| codec_of(&track)),
+            Some(CodecId::Audio(CODEC_ID_OPUS)),
+            "audio_track() must hand out the Opus track of the fixture"
+        );
+        assert!(
+            input.video_track().is_none(),
+            "an audio-only fixture must have no video track"
+        );
+    }
+
+    /// §1.1 — opening video-only `vp9-only.webm` discovers a single VP9
+    /// video stream and no audio stream; the MP3 pipeline's no-audio
+    /// failure on it (§2.2) is task 3.1's `NoAudioStream`, built on this
+    /// accessor.
+    #[test]
+    fn opening_vp9_only_lists_a_single_vp9_video_stream() {
+        let input = WebmInput::open(&fixture_path("vp9-only.webm"))
+            .expect("the vp9-only fixture must open as WebM");
+
+        assert_streams(
+            input.streams(),
+            &[StreamInfo {
+                media_type: MediaType::Video,
+                codec: CodecId::Video(CODEC_ID_VP9),
+            }],
+        );
+
+        assert_eq!(
+            input.video_track().and_then(|track| codec_of(&track)),
+            Some(CodecId::Video(CODEC_ID_VP9)),
+            "video_track() must hand out the VP9 track of the fixture"
+        );
+        assert!(
+            input.audio_track().is_none(),
+            "a video-only fixture must have no audio track"
+        );
+    }
+
+    /// §1.2 — a missing input file fails with `ConviError::Io`: opening it
+    /// fails with an `io::Error` of kind `NotFound`, which the `#[from]`
+    /// conversion folds into the `Io` variant.
+    #[test]
+    fn opening_a_missing_file_fails_with_io() {
+        // A path whose parent does not exist cannot exist either.
+        let missing = temp_path("missing-parent").join("input.webm");
+
+        let error = open_failure(&missing);
+
+        assert!(
+            matches!(error, ConviError::Io(ref source) if source.kind() == ErrorKind::NotFound),
+            "a missing input must fail with Io(NotFound), got: {error:?}"
+        );
+    }
+
+    /// §1.2 — an input path that cannot be read as a file fails with
+    /// `ConviError::Io`. A directory is the reliable shape of that
+    /// failure: it opens on Unix but cannot be read as a file, and fails
+    /// to open on Windows — `Io` either way. (The chmod-000 alternative
+    /// would not hold when the tests run as root.)
+    #[test]
+    fn opening_a_directory_fails_with_io() {
+        let directory = temp_path("as-input-directory");
+        std::fs::create_dir_all(&directory).expect("the scratch directory must be creatable");
+
+        let error = open_failure(&directory);
+
+        // Keep the system temp dir clean whatever the assertion finds.
+        let _ = std::fs::remove_dir_all(&directory);
+        assert!(
+            matches!(error, ConviError::Io(_)),
+            "a directory as input must fail with Io, got: {error:?}"
+        );
+    }
+
+    /// §1.3 — a file that exists and reads fine but is not a WebM
+    /// container fails with `ConviError::InvalidWebm`: symphonia's probe
+    /// finds no format reader for its bytes.
+    #[test]
+    fn opening_a_non_webm_file_fails_with_invalid_webm() {
+        let not_webm = temp_path("not-a-webm.webm");
+        std::fs::write(&not_webm, b"not a webm").expect("the scratch file must be writable");
+
+        let error = open_failure(&not_webm);
+
+        // Keep the system temp dir clean whatever the assertion finds.
+        let _ = std::fs::remove_file(&not_webm);
+        assert!(
+            matches!(error, ConviError::InvalidWebm { .. }),
+            "a non-WebM input must fail with InvalidWebm, got: {error:?}"
+        );
+    }
+}

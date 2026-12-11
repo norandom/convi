@@ -15,6 +15,7 @@
 
 mod cli;
 mod error;
+mod webm;
 
 use std::io::{self, Write};
 use std::process;
