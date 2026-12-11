@@ -30,16 +30,17 @@
 //! committed fixtures; the codec registry is the audio pipeline's to
 //! build (`audio.rs`).
 //!
-//! The blanket `allow(dead_code)` stays, its lifting condition sharpened
-//! by task 3.1: the audio decode in `audio.rs` now calls `audio_track` and
-//! `next_packet` outside the tests, and task 4.2's remux adds one more
-//! non-test caller chain — `reopen`, which re-opens this file's `open`
-//! for the MP4 pipeline's second packet pass — but the whole chain
-//! still hangs off the remux, which no one calls until the dispatch
-//! (task 5.1) hands it inputs. The stream-discovery API (`streams`,
-//! `video_track`, and their `MediaType`/`StreamInfo` vocabulary) waits
-//! on the dispatch (task 5.1) the same way.
-#![allow(dead_code)]
+//! The interim blanket `allow(dead_code)` this module carried is
+//! lifted by task 5.2's wiring: the whole non-test chain — `open`,
+//! `audio_track`, `video_track`, `next_packet`, `reopen` — now hangs
+//! off `main` via the dispatch (`convert`), so those items are live in
+//! a non-test build. One slice of the §1.1 surface remains without a
+//! production caller: the stream-*enumeration* API (`streams` and its
+//! `MediaType`/`StreamInfo` vocabulary with the `media_type_of`/
+//! `codec_of` helpers) — the pipelines reach their tracks through
+//! `audio_track`/`video_track`, so full enumeration is exercised by
+//! this module's unit tests alone. Those items keep narrowly scoped
+//! `allow(dead_code)`s with their justification, not a module blanket.
 
 use std::fs::File;
 use std::io;
@@ -61,6 +62,12 @@ use crate::error::ConviError;
 /// are out of scope (design.md "Out of Boundary") — so this enum has no
 /// subtitle variant, and [`WebmInput::streams`] skips tracks that are
 /// neither audio nor video.
+///
+/// Narrowly scoped (the module's task-5.2 allow lift): this vocabulary
+/// serves the §1.1 stream-*enumeration* API, which the pipelines do
+/// not call — they reach their tracks through `audio_track`/
+/// `video_track` — so only the unit tests construct it today.
+#[allow(dead_code)]
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub(crate) enum MediaType {
     /// An audio stream, e.g. Opus or Vorbis (§1.1).
@@ -75,6 +82,11 @@ pub(crate) enum MediaType {
 /// (`symphonia::core::codecs::CodecId`, an enum over the audio and video
 /// codec IDs of symphonia 0.6), so callers can pattern-match the concrete
 /// codec — e.g. Opus vs. Vorbis — without a second lookup.
+///
+/// Narrowly scoped (the module's task-5.2 allow lift): produced only by
+/// the §1.1 enumeration API [`WebmInput::streams`], which the pipelines
+/// do not call — only the unit tests assert the full stream listing.
+#[allow(dead_code)]
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub(crate) struct StreamInfo {
     /// Whether the stream is audio or video.
@@ -184,6 +196,14 @@ impl WebmInput {
     /// scope, design.md "Out of Boundary") and tracks without usable codec
     /// parameters are skipped: they are not streams this converter can
     /// process. The order follows the container's track order.
+    ///
+    /// Narrowly scoped (the module's task-5.2 allow lift): the §1.1
+    /// *enumeration* view of an opened input, this converter's design
+    /// contract for stream discovery — but the pipelines reach their
+    /// tracks through [`WebmInput::audio_track`] /
+    /// [`WebmInput::video_track`], so this method's callers today are
+    /// this module's unit tests alone.
+    #[allow(dead_code)]
     pub(crate) fn streams(&self) -> Vec<StreamInfo> {
         self.reader
             .tracks()
@@ -281,6 +301,11 @@ impl WebmInput {
 ///
 /// `None` for subtitle tracks — out of scope (design.md "Out of
 /// Boundary") — and for tracks the reader could not classify.
+///
+/// Narrowly scoped (the module's task-5.2 allow lift): a helper of the
+/// §1.1 enumeration API ([`WebmInput::streams`]), which only the unit
+/// tests call — the pipelines use `audio_track`/`video_track`.
+#[allow(dead_code)]
 fn media_type_of(track: &Track) -> Option<MediaType> {
     match track.track_type() {
         Some(TrackType::Audio) => Some(MediaType::Audio),
@@ -293,6 +318,12 @@ fn media_type_of(track: &Track) -> Option<MediaType> {
 ///
 /// `None` when the reader could not populate the track's codec parameters:
 /// such a track is unusable, so [`WebmInput::streams`] skips it.
+///
+/// Narrowly scoped (the module's task-5.2 allow lift): a helper of the
+/// §1.1 enumeration API ([`WebmInput::streams`]), which only the unit
+/// tests call — the pipelines read codecs off their own `Track`
+/// records.
+#[allow(dead_code)]
 fn codec_of(track: &Track) -> Option<CodecId> {
     match &track.codec_params {
         Some(CodecParameters::Audio(params)) => Some(CodecId::Audio(params.codec)),

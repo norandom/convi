@@ -50,7 +50,7 @@
   - Observable completion: calling `convert()` directly with an unknown extension fails before any input read, and a forced mid-conversion failure leaves neither the output file nor a `.part` file behind (also exercised end-to-end in 6.2)
   - _Boundary: Converter dispatch (convert.rs)_
   - _Requirements: 2.3, 4.2, 4.3, 5.2_
-- [ ] 5.2 Explicit integration task: wire `main()` to parse args, run `convert()`, map the result to the exit code
+- [x] 5.2 Explicit integration task: wire `main()` to parse args, run `convert()`, map the result to the exit code
   - Observable completion: `convi tests/fixtures/opus+vp9.webm /tmp/out.mp3` exits 0 and `/tmp/out.mp3` is a non-empty valid MP3; `convi fixture.webm out.xyz` exits 2 without reading the input
   - _Boundary: CLI (main.rs, cli.rs) wired to Converter dispatch_
   - _Depends: 3.2, 4.2_

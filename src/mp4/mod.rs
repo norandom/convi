@@ -97,12 +97,13 @@
 //! from `mdat` back, and every failure mapped onto the existing
 //! `ConviError` variants (task 1.4's rule).
 //!
-//! The module-level `allow(dead_code)` is the same interim state
-//! `webm.rs` and `audio.rs` document: the dispatch (task 5.1) is the
-//! first non-test caller of [`remux`]. Task 4.2 *lifted* the
-//! equivalent allow that used to sit on `pub mod boxes` — the box
-//! layer is consumed here now.
-#![allow(dead_code)]
+//! The module's non-test entry point exists as of task 5.2's wiring:
+//! `main` → `convert()` → [`remux`], so the remux and everything it
+//! drives is reachable from the binary's entry point, and the interim
+//! module-level `allow(dead_code)` (the one `webm.rs` and `audio.rs`
+//! documented) is lifted. Task 4.2 had already *lifted* the equivalent
+//! allow that used to sit on `pub mod boxes` — the box layer is
+//! consumed here.
 
 use std::io::Write;
 use std::time::Duration;
@@ -440,6 +441,14 @@ impl<W: Write> Mp4Muxer<W> {
             sync_samples: Vec<u32>,
             stts_runs: Vec<(u32, u32)>,
             media_duration: u64,
+            // Written with each track's first presentation tick, but
+            // only the video movie-duration computation above reads
+            // the *local* — before the struct is built — so the field
+            // itself is write-only today. Kept under this narrowly
+            // scoped allow (the task-5.2 lift of the module blanket)
+            // as each track's record of its first tick: the natural
+            // input to any future per-track timeline work.
+            #[allow(dead_code)]
             first_tick: u64,
             movie_duration: u64,
             edit: Option<Edit>,
@@ -1355,6 +1364,12 @@ fn vp8_is_keyframe(data: &[u8]) -> bool {
 
 /// The AV1 OBU types the remux reads (AV1 spec §5.3.1 / §6).
 const OBU_SEQUENCE_HEADER: u8 = 1;
+// Part of the spec's OBU-type vocabulary this block documents, but the
+// OBU walker below skips types generically instead of matching names,
+// so the temporal delimiter is never compared against — kept under
+// this narrowly scoped allow (the task-5.2 lift of the module blanket)
+// as documentation of the type space the walker passes through.
+#[allow(dead_code)]
 const OBU_TEMPORAL_DELIMITER: u8 = 2;
 const OBU_FRAME_HEADER: u8 = 3;
 const OBU_FRAME: u8 = 6;

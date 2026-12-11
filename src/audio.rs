@@ -42,19 +42,17 @@
 //! `Tier::Fallback`, leaving room for a future first-party Symphonia Opus
 //! decoder to supersede it without code changes.
 //!
-//! The module's caller does not exist yet: the dispatch (task 5.1) wires
-//! `convert()` over this decode, and until then the whole demux-and-decode
-//! chain is unreachable from `main` in a non-test build — every item below
-//! would be dead code to the compiler. The module carries the same interim,
-//! documented `allow(dead_code)` `error.rs` and `webm.rs` established;
-//! lift it when task 5.1 first calls `decode_audio_to_pcm`.
-#![allow(dead_code)]
+//! The module's non-test entry point exists as of task 5.2's wiring:
+//! `main` → `convert()` → `decode_audio_to_pcm`, so the whole
+//! demux-and-decode chain is reachable from the binary's entry point
+//! and the interim, documented `allow(dead_code)` this module carried
+//! (the one `error.rs` and `webm.rs` established) is lifted.
 
+use symphonia::core::codecs::CodecParameters;
 use symphonia::core::codecs::audio::{
     AudioCodecParameters, AudioDecoder as SymphoniaAudioDecoder, AudioDecoderOptions,
 };
 use symphonia::core::codecs::registry::CodecRegistry;
-use symphonia::core::codecs::CodecParameters;
 use symphonia::core::common::Tier;
 use symphonia::core::errors::Error as SymphoniaError;
 

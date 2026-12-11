@@ -49,12 +49,11 @@
 //! raw paths — so the enum lives here and `cli.rs` stays untouched;
 //! task 5.2 passes the parsed output path straight to [`convert`].
 //!
-//! The module-level `allow(dead_code)` is the same interim state the
-//! pipeline modules (`webm`, `audio`, `mp3`, `mp4`) document: nothing
-//! calls `convert` from `main` until task 5.2 wires it, so every item
-//! below is unreachable in a non-test build until then. Lift it there.
-
-#![allow(dead_code)]
+//! Task 5.2 wired `main` over this module: `run` calls [`convert`] with
+//! the parsed paths, so every item below is reachable from the entry
+//! point in a non-test build, and the interim module-level
+//! `allow(dead_code)` this module carried while the dispatch had no
+//! caller is lifted.
 
 use std::fs::File;
 use std::io::{self, Write};
@@ -302,29 +301,35 @@ fn write_part(target: Target, input: &mut WebmInput, part: &Path) -> Result<(), 
 /// Rename the finished `part` file over `output` (§2.3: creating or
 /// overwriting the exact path given).
 ///
-/// Cross-platform behavior: on Unix, `std::fs::rename` replaces an
-/// existing destination atomically, so the first attempt is the whole
-/// story. On Windows, `std::fs::rename` refuses to clobber an existing
-/// destination and fails with an `AlreadyExists`-kind error — there
-/// the existing output is removed and the rename retried once (the
-/// replace is not atomic in that window, which the single-process CLI
-/// of this design accepts — nothing else writes the output). Only that specific
-/// failure shape triggers the removal: any other rename failure (a
-/// missing `part`, a cross-device move, permissions) leaves the
+/// Cross-platform behavior: `std::fs::rename` already replaces an
+/// existing destination **file** on both platforms this crate ships —
+/// atomically on Unix, and on Windows through its `MoveFileExW` +
+/// `MOVEFILE_REPLACE_EXISTING` implementation — so the first attempt
+/// is the whole story in the normal case. The `AlreadyExists` retry
+/// below is a defensive fallback, not a necessity: should some
+/// platform or filesystem edge still refuse the in-place replace with
+/// an `AlreadyExists`-kind error, the existing output is removed and
+/// the rename retried once (the replace is not atomic in that window,
+/// which the single-process CLI of this design accepts — nothing else
+/// writes the output). Only that specific failure shape triggers the
+/// removal: any other rename failure (a missing `part`, a cross-device
+/// move, permissions, an output path that is a directory) leaves the
 /// existing output untouched. If the removal or the retry fails, the
 /// *original* rename error is surfaced — cleanup must not mask it.
 fn rename_into_place(part: &Path, output: &Path) -> Result<(), ConviError> {
     let rename = std::fs::rename(part, output);
 
     match rename {
-        // Unix (and any platform that replaces): the atomic landing.
+        // The normal landing: `std::fs::rename` replaces an existing
+        // destination file on Unix (atomically) and on Windows
+        // (`MoveFileExW` with `MOVEFILE_REPLACE_EXISTING`) alike.
         Ok(()) => Ok(()),
-        // Windows cannot rename onto an existing destination — the
-        // platform-specific `std::fs::rename` behavior the docs call
-        // out — and reports it with an `AlreadyExists`-kind error.
-        // Clear the destination and retry once; any failure of that
-        // removal or retry surfaces the *original* rename error, so
-        // cleanup noise can never mask what actually went wrong.
+        // The defensive fallback (see the function docs): a platform
+        // or filesystem edge that still refuses the in-place replace
+        // reports an `AlreadyExists`-kind error. Clear the destination
+        // and retry once; any failure of that removal or retry
+        // surfaces the *original* rename error, so cleanup noise can
+        // never mask what actually went wrong.
         Err(original) if original.kind() == io::ErrorKind::AlreadyExists => {
             match std::fs::remove_file(output).and_then(|()| std::fs::rename(part, output)) {
                 Ok(()) => Ok(()),

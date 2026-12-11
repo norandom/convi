@@ -95,14 +95,11 @@
 //! bitrate row, sample-rate bits, exact end-of-stream) and round-trip the
 //! output through `rusty_mp3`'s own decoder back to PCM.
 //!
-//! The module's caller does not exist yet: the dispatcher (task 5.1)
-//! first calls [`Mp3Encoder::encode_mp3`] when it wires `convert()` over
-//! the decode and this stage, and until then every item below is dead
-//! code to the compiler in a non-test build. The module carries the same
-//! interim, documented `allow(dead_code)` that `error.rs`, `webm.rs`, and
-//! `audio.rs` established; **lift it when task 5.1 first calls
-//! `encode_mp3`.**
-#![allow(dead_code)]
+//! The module's non-test entry point exists as of task 5.2's wiring:
+//! `main` → `convert()` → `Mp3Encoder::encode_mp3`, so this stage is
+//! reachable from the binary's entry point and the interim, documented
+//! `allow(dead_code)` this module carried (the one `error.rs`,
+//! `webm.rs`, and `audio.rs` established) is lifted.
 
 use std::io::Write;
 
@@ -351,7 +348,11 @@ mod tests {
         /// The frame's byte offset in the stream.
         offset: usize,
         /// The frame's byte length: header + payload (626/627 at 192 kbps
-        /// and 44.1 kHz).
+        /// and 44.1 kHz). Completes the walked-frame record — the walk
+        /// itself consumes the length for its bounds check and advance,
+        /// and no assertion reads the field back, hence the narrowly
+        /// scoped allow (the module blanket's task-5.2 lift).
+        #[allow(dead_code)]
         len: usize,
         /// The frame's bitrate from its header, in kbps.
         bitrate_kbps: u32,
