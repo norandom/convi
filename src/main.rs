@@ -16,6 +16,7 @@
 mod audio;
 mod cli;
 mod error;
+mod mp3;
 mod webm;
 
 use std::io::{self, Write};

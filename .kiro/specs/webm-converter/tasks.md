@@ -30,7 +30,7 @@
   - Observable completion: decoding the opus and vorbis fixtures yields non-empty PCM at the source sample rate
   - _Boundary: AudioDecoder (audio.rs)_
   - _Requirements: 2.2, 5.1_
-- [ ] 3.2 Resample PCM to 44.1 kHz stereo with `rubato` and encode MP3 (CBR 192 kbps) with `rusty_mp3`, writing to the writer supplied by the dispatcher. Not parallel: needs PCM from 3.1
+- [x] 3.2 Resample PCM to 44.1 kHz stereo with `rubato` and encode MP3 (CBR 192 kbps) with `rusty_mp3`, writing to the writer supplied by the dispatcher. Not parallel: needs PCM from 3.1
   - Observable completion: encoded output probes as valid MP3 via symphonia in tests
   - _Boundary: Mp3Encoder (mp3.rs)_
   - _Requirements: 2.1_
@@ -88,7 +88,7 @@
 
 ## Implementation Notes
 - Symphonia 0.6.1 has no `opus` feature; Opus decode comes from `symphonia-opus` 0.1.3 (pure Rust, MPL-2.0, forbid(unsafe)). Task 3.1 must build a custom `CodecRegistry` (Symphonia defaults + Opus registered at `Tier::Fallback`).
-- rusty_mp3 API (v1.2.5): `Mp3Encoder::new(Mp3EncoderConfig { bitrate_kbps: 192, .. })`, `push_pcm_f32(rate, channels, interleaved)`, drain via `next_packet` handling `Error::Again`/`Error::Eof`, `finish()` writes the LAME-tag gapless frame. First push fixes 44.1 kHz stereo MPEG-1 Layer III.
+- rusty_mp3 API (v1.2.5): `Mp3Encoder::new(Mp3EncoderConfig { bitrate_kbps: 192, .. })`, `push_pcm_f32(interleaved, channels, sample_rate)` (first push fixes 44.1 kHz stereo MPEG-1 Layer III), drain via `next_packet` handling `Error::Again`/`Error::Eof`, `finish()` writes the LAME-tag gapless frame. Also exposes `Mp3Decoder` for round-trip testing.
 - mp4-core 0.3.2 chosen over iso_bmff (generic `leaf`/`container`/`full_box_container_box` primitives; iso_bmff's Muxer Codec enum lacks VP8 and LPCM/sowt). Added with `features = ["std"]`.
 - Task 6.2 must add symphonia `mp3` + `isomp4` features (or a dev-dependency) in its own boundary for output probing — expected, not drift.
 - scripts/audit_deps.sh `-sys` rule is deliberately over-strict; it would false-positive on a Windows host tree (clap's target-gated windows-sys, an OS console binding, not a media component). CI audit (task 7.3) runs in the Linux container, so this is latent only.

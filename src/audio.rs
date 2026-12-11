@@ -277,6 +277,22 @@ impl PcmBuffer {
     pub(crate) fn channels(&self) -> usize {
         self.channels
     }
+
+    /// Test-only constructor: a `PcmBuffer` from raw parts. Task 3.2's
+    /// tests synthesize buffers no committed fixture carries — mono,
+    /// 96 kHz, empty, and contract-violating (zero rate, zero channels)
+    /// ones — and this module keeps the struct's fields private, so the
+    /// sibling `mp3.rs` tests need this seam. `#[cfg(test)]` keeps it out
+    /// of every production build; production buffers come only from a
+    /// real decode ([`AudioDecoder::decode_audio_to_pcm`]).
+    #[cfg(test)]
+    pub(crate) fn new(samples: Vec<f32>, sample_rate: u32, channels: usize) -> Self {
+        Self {
+            samples,
+            sample_rate,
+            channels,
+        }
+    }
 }
 
 #[cfg(test)]
