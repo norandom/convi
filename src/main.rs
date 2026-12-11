@@ -13,6 +13,7 @@
 //! plugs the real dispatch into; task 1.4 wires the exit-code mapping
 //! around that seam so 5.2 changes only `run`'s body.
 
+mod audio;
 mod cli;
 mod error;
 mod webm;

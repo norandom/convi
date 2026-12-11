@@ -26,7 +26,7 @@
   - _Requirements: 1.1, 1.2, 1.3_
 
 - [ ] 3. WebM to MP3 pipeline (`src/audio.rs`, `src/mp3.rs`)
-- [ ] 3.1 Decode the selected audio track (Opus/Vorbis) to PCM via symphonia decoders; input with no audio stream fails with `NoAudioStream` and creates no output file. Not parallel: needs `WebmInput` from 2.1 (covered by ordering)
+- [x] 3.1 Decode the selected audio track (Opus/Vorbis) to PCM via symphonia decoders; input with no audio stream fails with `NoAudioStream` and creates no output file. Not parallel: needs `WebmInput` from 2.1 (covered by ordering)
   - Observable completion: decoding the opus and vorbis fixtures yields non-empty PCM at the source sample rate
   - _Boundary: AudioDecoder (audio.rs)_
   - _Requirements: 2.2, 5.1_

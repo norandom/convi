@@ -19,20 +19,25 @@
 //! the stderr-and-non-zero-exit contract of §1.2 and §1.3 holds for either
 //! kind of failure.
 //!
-//! Task 2.1 scope: opening and stream discovery only. No packet is read:
-//! `next_packet` iteration is added by this module's first consumers — the
-//! audio decode (task 3.1) and the remux (task 4.2) — inside their own
-//! boundaries. No decoder is registered or needed either: probing and
+//! Task 3.1 adds the packet-iteration seam its audio decode needs:
+//! [`WebmInput::next_packet`], the minimal shape of the design's "packet
+//! iterators" (File Structure Plan) — the alternative, exposing the boxed
+//! format reader itself, would leak symphonia's types into every
+//! pipeline. The remux (task 4.2) will read the container through the
+//! same method. No decoder is registered or needed here: probing and
 //! track enumeration exercise the format reader only, the same contract
 //! task 1.5's probe suite (`tests/fixtures_probe.rs`) pins on the
-//! committed fixtures.
+//! committed fixtures; the codec registry is the audio pipeline's to
+//! build (`audio.rs`).
 //!
-//! The module's API has no caller outside its tests yet: `main`'s skeleton
-//! (task 1.4) does not read input, and the pipelines that will — tasks
-//! 3.1 and 4.2 — have not landed. Until then every item below would be
-//! dead code in a non-test build, so the module carries a temporary
-//! `allow(dead_code)` — the same interim state `error.rs` documents for
-//! the error vocabulary; lift it when task 3.1 first calls `open`.
+//! The blanket `allow(dead_code)` stays, its lifting condition sharpened
+//! by task 3.1: the audio decode in `audio.rs` now calls `audio_track` and
+//! `next_packet` outside the tests, but `open` — the item whose first
+//! non-test caller lifts the allow — is still called by no one outside
+//! the tests: the dispatch (task 5.1) is what will open inputs and hand
+//! them to the pipelines. The stream-discovery API (`streams`,
+//! `video_track`, and their `MediaType`/`StreamInfo` vocabulary) waits on
+//! the remux (task 4.2) and the dispatch (task 5.1) the same way.
 #![allow(dead_code)]
 
 use std::fs::File;
@@ -45,6 +50,7 @@ use symphonia::core::formats::probe::Hint;
 use symphonia::core::formats::{FormatOptions, FormatReader, Track, TrackType};
 use symphonia::core::io::MediaSourceStream;
 use symphonia::core::meta::MetadataOptions;
+use symphonia::core::packet::Packet;
 
 use crate::error::ConviError;
 
@@ -200,6 +206,31 @@ impl WebmInput {
     /// (task 4.2).
     pub(crate) fn video_track(&self) -> Option<Track> {
         self.track_of(TrackType::Video)
+    }
+
+    /// The container's next packet, or `None` at the end of the stream.
+    ///
+    /// The packet-iteration seam the pipelines read the container through
+    /// — the audio decode (task 3.1) and the remux (task 4.2) — over the
+    /// same reader `open` probed, so no file is re-opened. A packet
+    /// belongs to exactly one track (`Packet::track_id`); which packets a
+    /// pipeline consumes is its choice, not this method's.
+    ///
+    /// Failures map onto the crate's error vocabulary, in `open`'s spirit:
+    /// an `io::Error` while reading is the input-access failure of §1.2
+    /// (`ConviError::Io`); every other failure — malformed container data
+    /// mid-stream, an unsupported container feature, a demuxer limit
+    /// tripped by a hostile stream — means the stream cannot be demuxed
+    /// as it stands and surfaces as the decode failure of §5.1
+    /// (`ConviError::Decode`), with symphonia's own account as the
+    /// detail.
+    pub(crate) fn next_packet(&mut self) -> Result<Option<Packet>, ConviError> {
+        self.reader.next_packet().map_err(|error| match error {
+            SymphoniaError::IoError(read) => ConviError::Io(read),
+            other => ConviError::Decode {
+                detail: other.to_string(),
+            },
+        })
     }
 
     /// The container's first track of `track_type`, if it has one (§1.1).
