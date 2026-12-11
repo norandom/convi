@@ -46,7 +46,7 @@
   - _Requirements: 3.1, 3.2, 3.3, 5.1_
 
 - [ ] 5. Integration: dispatch and end-to-end wiring (`src/convert.rs`, `src/main.rs`)
-- [ ] 5.1 Implement `src/convert.rs`: route by output extension to the MP3 or MP4 pipeline; unknown extension returns a usage error (exit 2 semantics) before the input is read; shared atomic output write: write `<output>.part`, rename on success, delete the partial file on failure
+- [x] 5.1 Implement `src/convert.rs`: route by output extension to the MP3 or MP4 pipeline; unknown extension returns a usage error (exit 2 semantics) before the input is read; shared atomic output write: write `<output>.part`, rename on success, delete the partial file on failure
   - Observable completion: calling `convert()` directly with an unknown extension fails before any input read, and a forced mid-conversion failure leaves neither the output file nor a `.part` file behind (also exercised end-to-end in 6.2)
   - _Boundary: Converter dispatch (convert.rs)_
   - _Requirements: 2.3, 4.2, 4.3, 5.2_

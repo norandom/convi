@@ -15,6 +15,7 @@
 
 mod audio;
 mod cli;
+mod convert;
 mod error;
 mod mp3;
 mod mp4;
