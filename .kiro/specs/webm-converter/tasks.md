@@ -36,7 +36,7 @@
   - _Requirements: 2.1_
 
 - [ ] 4. WebM to MP4 pipeline (`src/mp4/mod.rs`, `src/mp4/boxes.rs`)
-- [ ] 4.1 (P) Implement ISO-BMFF box writing (`boxes.rs`) on `mp4-core`/`iso_bmff` primitives: `ftyp`/`moov`/`mdat`, sample entries for vp08/vp09/av01 video, Opus (with `dOps`) and sowt LPCM audio. Parallel-safe: touches only `src/mp4/boxes.rs`, needs only the 1.2 dependencies
+- [x] 4.1 (P) Implement ISO-BMFF box writing (`boxes.rs`) on `mp4-core`/`iso_bmff` primitives: `ftyp`/`moov`/`mdat`, sample entries for vp08/vp09/av01 video, Opus (with `dOps`) and sowt LPCM audio. Parallel-safe: touches only `src/mp4/boxes.rs`, needs only the 1.2 dependencies
   - Observable completion: a unit test serializes a minimal MP4 that symphonia's MP4 demuxer parses back with the expected track
   - _Boundary: Mp4Muxer (boxes.rs)_
   - _Requirements: 3.1_
@@ -93,3 +93,4 @@
 - Task 6.2 must add symphonia `mp3` + `isomp4` features (or a dev-dependency) in its own boundary for output probing — expected, not drift.
 - scripts/audit_deps.sh `-sys` rule is deliberately over-strict; it would false-positive on a Windows host tree (clap's target-gated windows-sys, an OS console binding, not a media component). CI audit (task 7.3) runs in the Linux container, so this is latent only.
 - Fixture names (task 1.5): tests/fixtures/{opus+vp9.webm, vorbis+vp8.webm, opus-only.webm, vp9-only.webm} + SOURCES.md (keep SOURCES.md with the binaries: two fixtures are CC BY and need the attribution strings). Symphonia probe suite: tests/fixtures_probe.rs.
+- Task 4.2 (from 4.1 review): opus_in_isobmff whole-file conformance beyond the box set — Edit List (elst for Opus pre-skip/end-padding trimming) and roll group (sgpd pre-roll) are NOT yet emitted; 4.2's moov assembly must decide (elst strongly recommended for Opus tracks), 6.2's symphonia round-trip is the gate. ftyp currently omits the 'Opus' brand (iso2 satisfies the minimal requirement); boxes.rs has OpusHead::from_opus_head_packet for CodecPrivate glue. VP9 color defaults BT.709/limited/8-bit are overridable per-track in 4.2.
