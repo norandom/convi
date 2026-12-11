@@ -7,7 +7,7 @@
 - [x] 1.2 Add pure-Rust dependencies only: `clap` (derive), `symphonia` (mkv/webm format + opus/vorbis/pcm codec features), `rubato`, `rusty_mp3`, `mp4-core` or `iso_bmff`, `thiserror`; add a `cargo tree`-based audit (script + unit test) that fails if any ffmpeg/libav*/gstreamer/lame-related crate or native media lib appears
   - Observable completion: `cargo tree` output is clean and the audit test passes
   - _Requirements: 6.4_
-- [ ] 1.3 CLI skeleton: `clap` derive `Args` with positional input/output in `src/cli.rs` plus a minimal `src/main.rs` that parses args (1.3 owns arg parsing in main.rs; 1.4 adds exit-code mapping; 5.2 does final wiring)
+- [x] 1.3 CLI skeleton: `clap` derive `Args` with positional input/output in `src/cli.rs` plus a minimal `src/main.rs` that parses args (1.3 owns arg parsing in main.rs; 1.4 adds exit-code mapping; 5.2 does final wiring)
   - Observable completion: `convi --help` prints usage and exits 0; running with no arguments prints a usage error and exits 2
   - _Boundary: CLI (cli.rs, main.rs arg parsing)_
   - _Requirements: 4.1, 4.4, 4.5_
