@@ -122,6 +122,86 @@ pub fn trak_box(tkhd: Box_, mdia: Box_) -> Result<Box_, ConviError> {
     Ok(container(*b"trak", vec![tkhd, mdia]))
 }
 
+/// One `trak` box carrying an edit list: `tkhd`, then the `edts`
+/// wrapping the edit list, then `mdia` (ISO/IEC 14496-12 §8.3.1:
+/// "[edts] if present, ... it shall be before the Media Box") — the
+/// assembly task 4.2 needs for the Opus pre-skip edit list, which
+/// [`trak_box`](fn@trak_box) cannot express.
+///
+/// # Errors
+///
+/// [`ConviError::Mux`] if assembly fails.
+pub fn trak_box_with_edits(tkhd: Box_, edts: Box_, mdia: Box_) -> Result<Box_, ConviError> {
+    Ok(container(*b"trak", vec![tkhd, edts, mdia]))
+}
+
+/// One `edts` Edit Box: the container whose single meaningful child
+/// is the `elst` Edit List Box (ISO/IEC 14496-12 §8.6.5) — pure
+/// assembly of the box the Opus-in-ISOBMFF spec's edit-list
+/// requirement (§"Edit Lists": "the Edit Box and the Edit List Box
+/// shall be present") hangs off.
+///
+/// # Errors
+///
+/// [`ConviError::Mux`] if assembly fails.
+pub fn edts_box(elst: Box_) -> Result<Box_, ConviError> {
+    Ok(container(*b"edts", vec![elst]))
+}
+
+/// One `elst` Edit List Box entry: how long the edit segment plays in
+/// the *movie* timescale (`segment_duration`), and where inside the
+/// media it starts, in the *media* timescale (`media_time`). The
+/// media rate is fixed at 1.0 — this crate writes no time-stretched
+/// or reversed edits, so the two rate fields are template constants
+/// rather than parameters.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Edit {
+    /// The edit segment's duration, in the movie (`mvhd`) timescale.
+    pub segment_duration: u32,
+    /// The media time the edit segment starts at, in the track's
+    /// (`mdhd`) timescale. A **positive** value skips that much media
+    /// before playback — the form the Opus pre-skip trim takes (the
+    /// priming samples *are* in the media, so playback begins after
+    /// them); a negative value would insert silence for priming the
+    /// media doesn't carry, which this crate never needs.
+    pub media_time: i32,
+}
+
+/// The `elst` Edit List Box, version 0 (ISO/IEC 14496-12 §8.6.6): one
+/// entry per edit segment, each `segment_duration` (u32, movie
+/// timescale), `media_time` (i32, media timescale), then the media
+/// rate as 16.16 fixed point (1.0). Version 0's 32-bit fields are
+/// exact for every file this crate can write — the `stco`-over-
+/// `co64` reasoning of task 4.1 applies unchanged (a version-1 box
+/// would only be needed past 4 GiB of *movie timescale units*).
+///
+/// The Opus-in-ISOBMFF spec makes the edit list the mechanism that
+/// trims an Opus track's pre-skip priming (the `dOps` PreSkip field
+/// is informative; the spec's example values are
+/// `media_time = 312`, the pre-skip, positive) — task 4.2's Opus
+/// tracks carry exactly one such entry.
+///
+/// # Errors
+///
+/// [`ConviError::Mux`] on an entry-count overflow or a refused
+/// payload.
+pub fn elst_box(edits: &[Edit]) -> Result<Box_, ConviError> {
+    let mut payload = Vec::with_capacity(8 + edits.len() * 12);
+    payload.extend_from_slice(&FULL_BOX_V0);
+    let count =
+        u32::try_from(edits.len()).map_err(|_| mux_invalid("too many elst entries".to_owned()))?;
+    push_u32(&mut payload, count);
+    for edit in edits {
+        push_u32(&mut payload, edit.segment_duration);
+        // The media_time's two's-complement bit pattern is the
+        // field's content; the media rate is the fixed 1.0.
+        push_u32(&mut payload, edit.media_time as u32);
+        push_u16(&mut payload, 1); // media_rate_integer
+        push_u16(&mut payload, 0); // media_rate_fraction
+    }
+    leaf(*b"elst", payload).map_err(|e| mux_error("writing the elst box", e))
+}
+
 /// One `mdia` box: media header, handler, and media information
 /// (ISO/IEC 14496-12 §8.4.1).
 ///
@@ -1272,6 +1352,92 @@ mod tests {
             &[0; 8][..],
             "audio has no presentation size"
         );
+    }
+
+    /// The `elst` Edit List Box, version 0: the Opus-in-ISOBMFF
+    /// pre-skip trim's carrier — one entry whose `media_time` is the
+    /// (positive) pre-skip and whose `segment_duration` is the
+    /// trimmed presentation duration in the movie timescale, with
+    /// the media rate fixed at 1.0. The wire form is fully
+    /// determined: full-box version 0, entry count, then per entry
+    /// u32 + i32 + 16.16 rate (ISO/IEC 14496-12 §8.6.6).
+    #[test]
+    fn elst_box_matches_the_iso_wire_form() {
+        let elst = elst_box(&[Edit {
+            segment_duration: 33_600,
+            media_time: 312,
+        }])
+        .expect("elst builds");
+
+        assert_eq!(
+            elst.to_bytes(),
+            vec![
+                0, 0, 0, 28, b'e', b'l', b's', b't', // box header
+                0, 0, 0, 0, // version 0, flags 0
+                0, 0, 0, 1, // entry_count = 1
+                0, 0, 0x83, 0x40, // segment_duration = 33_600 (movie timescale)
+                0, 0, 0x01, 0x38, // media_time = 312 (media timescale): skip the pre-skip
+                0, 1, 0, 0, // media_rate = 1.0 as 16.16
+            ]
+        );
+
+        // Two entries double the entry count and repeat the
+        // per-entry fields; a negative media_time is the
+        // two's-complement i32 the field carries.
+        let two = elst_box(&[
+            Edit {
+                segment_duration: 10,
+                media_time: 0,
+            },
+            Edit {
+                segment_duration: 20,
+                media_time: -312,
+            },
+        ])
+        .expect("elst builds");
+        assert_eq!(&two.payload[4..8], &[0, 0, 0, 2][..], "entry_count = 2");
+        assert_eq!(
+            &two.payload[24..28],
+            &[0xFF, 0xFF, 0xFE, 0xC8][..],
+            "media_time -312 as i32"
+        );
+    }
+
+    /// The `edts` container wraps its `elst`, and a `trak` carries the
+    /// edit box between its `tkhd` and its `mdia` — the assembly the
+    /// Opus-in-ISOBMFF edit-list requirement needs. The walk asserts
+    /// the sizes recompute at every level (the same guarantee the
+    /// round-trip file's walk pins).
+    #[test]
+    fn edts_and_trak_with_edits_assemble_in_spec_order() {
+        let tkhd = tkhd_box(2, 40, TrackKind::Audio).expect("tkhd builds");
+        let mdhd = mdhd_box(48_000, 1_920).expect("mdhd builds");
+        let hdlr = hdlr_box(*b"soun").expect("hdlr builds");
+        let stbl = stbl_box(vec![
+            stsd_box(vec![sowt_sample_entry(2, 48_000).expect("entry")]).expect("stsd"),
+        ])
+        .expect("stbl");
+        let minf = minf_box(smhd_box().expect("smhd"), stbl).expect("minf");
+        let mdia = mdia_box(mdhd, hdlr, minf).expect("mdia");
+        let elst = elst_box(&[Edit {
+            segment_duration: 1608,
+            media_time: 312,
+        }])
+        .expect("elst builds");
+
+        let edts = edts_box(elst).expect("edts builds");
+        let trak = trak_box_with_edits(tkhd, edts, mdia).expect("trak builds");
+
+        let bytes = trak.to_bytes();
+        let children = walk_boxes(&bytes[8..]);
+        assert_eq!(
+            children[0].0, *b"tkhd",
+            "tkhd comes first, before the edit box"
+        );
+        assert_eq!(children[1].0, *b"edts", "edts between tkhd and mdia");
+        assert_eq!(children[2].0, *b"mdia", "mdia last");
+        // edts = 8-byte header + the 28-byte elst it wraps.
+        assert_eq!(children[1].1, 36, "edts wraps its elst");
     }
 
     /// `mdhd` version 0: media timescale and duration in that

@@ -32,17 +32,18 @@
 //!
 //! The blanket `allow(dead_code)` stays, its lifting condition sharpened
 //! by task 3.1: the audio decode in `audio.rs` now calls `audio_track` and
-//! `next_packet` outside the tests, but `open` — the item whose first
-//! non-test caller lifts the allow — is still called by no one outside
-//! the tests: the dispatch (task 5.1) is what will open inputs and hand
-//! them to the pipelines. The stream-discovery API (`streams`,
-//! `video_track`, and their `MediaType`/`StreamInfo` vocabulary) waits on
-//! the remux (task 4.2) and the dispatch (task 5.1) the same way.
+//! `next_packet` outside the tests, and task 4.2's remux adds one more
+//! non-test caller chain — `reopen`, which re-opens this file's `open`
+//! for the MP4 pipeline's second packet pass — but the whole chain
+//! still hangs off the remux, which no one calls until the dispatch
+//! (task 5.1) hands it inputs. The stream-discovery API (`streams`,
+//! `video_track`, and their `MediaType`/`StreamInfo` vocabulary) waits
+//! on the dispatch (task 5.1) the same way.
 #![allow(dead_code)]
 
 use std::fs::File;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use symphonia::core::codecs::{CodecId, CodecParameters};
 use symphonia::core::errors::Error as SymphoniaError;
@@ -88,6 +89,9 @@ pub(crate) struct StreamInfo {
 /// of tasks 3.1 and 4.2 can extend this module with packet iteration over
 /// the same reader instead of re-opening the file.
 pub(crate) struct WebmInput {
+    /// The path this input was opened from — what [`WebmInput::reopen`]
+    /// re-opens for a second packet pass (task 4.2).
+    path: PathBuf,
     /// The format reader symphonia's probe selected for the container.
     reader: Box<dyn FormatReader>,
 }
@@ -167,7 +171,10 @@ impl WebmInput {
             });
         }
 
-        Ok(WebmInput { reader })
+        Ok(WebmInput {
+            path: path.to_path_buf(),
+            reader,
+        })
     }
 
     /// The container's audio and video streams with their codecs (§1.1).
@@ -231,6 +238,28 @@ impl WebmInput {
                 detail: other.to_string(),
             },
         })
+    }
+
+    /// A fresh, independent read pass over the same input file.
+    ///
+    /// The seam task 4.2's MP4 remux needs for its Vorbis path: the
+    /// audio decode consumes the packet stream
+    /// ([`AudioDecoder::decode_audio_to_pcm`](crate::audio::AudioDecoder::decode_audio_to_pcm)
+    /// iterates `next_packet` to the end of the file), and the video
+    /// packets of the same input still have to be remuxed afterwards.
+    /// Re-opening re-probes the same bytes through the same `open`
+    /// path — one demuxer instance cannot rewind, but the file is
+    /// still on disk, so a second reader is the honest way to a
+    /// second pass. (This is the only seam task 4.2 adds here: the
+    /// packet-iteration metadata it reads — each track's timebase,
+    /// the codec parameters — symphonia's `Track` records already
+    /// carry.)
+    ///
+    /// Fails exactly like [`WebmInput::open`] would — same file, same
+    /// errors (`Io` for an unreadable file, `InvalidWebm` for one that
+    /// stopped being a WebM container between the two passes).
+    pub(crate) fn reopen(&self) -> Result<WebmInput, ConviError> {
+        Self::open(&self.path)
     }
 
     /// The container's first track of `track_type`, if it has one (§1.1).
@@ -451,6 +480,46 @@ mod tests {
         assert!(
             input.audio_track().is_none(),
             "a video-only fixture must have no audio track"
+        );
+    }
+
+    /// Task 4.2 — `reopen` yields a fresh, independent read pass over
+    /// the same file: the same streams are discovered from the second
+    /// instance, and both instances' packet iteration is unaffected
+    /// (draining one to the end leaves the other at its start). The
+    /// Vorbis remux path leans on exactly this: the audio decode
+    /// consumes one pass, the video remux reads the second.
+    #[test]
+    fn reopening_yields_a_fresh_pass_with_the_same_streams() {
+        let mut input = WebmInput::open(&fixture_path("opus+vp9.webm"))
+            .expect("the opus+vp9 fixture must open as WebM");
+
+        // Drain the first pass completely, the way a whole-input
+        // decode does.
+        while let Some(packet) = input.next_packet().expect("packets must read") {
+            let _ = packet;
+        }
+
+        let mut fresh = input.reopen().expect("the same file must re-open");
+        assert_streams(
+            fresh.streams(),
+            &[
+                StreamInfo {
+                    media_type: MediaType::Video,
+                    codec: CodecId::Video(CODEC_ID_VP9),
+                },
+                StreamInfo {
+                    media_type: MediaType::Audio,
+                    codec: CodecId::Audio(CODEC_ID_OPUS),
+                },
+            ],
+        );
+        assert!(
+            fresh
+                .next_packet()
+                .expect("the fresh pass must read")
+                .is_some(),
+            "the reopened reader starts at the beginning, not at the drained end"
         );
     }
 
