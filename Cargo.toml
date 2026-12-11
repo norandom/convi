@@ -1,0 +1,9 @@
+[package]
+name = "convi"
+version = "0.1.0"
+edition = "2024"
+description = "Single-binary converter for WebM recordings to MP3 audio or MP4 video"
+
+[[bin]]
+name = "convi"
+path = "src/main.rs"
