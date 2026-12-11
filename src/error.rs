@@ -17,13 +17,10 @@ use thiserror::Error;
 
 /// One conversion failure reported to the user (requirements.md §5.1).
 ///
-/// Task 1.4 delivers the full error vocabulary ahead of the pipelines
+/// Task 1.4 delivered the full error vocabulary ahead of the pipelines
 /// that produce these failures, so later tasks map their internal errors
-/// onto these variants instead of adding new ones. No conversion code
-/// exists yet to construct most of them (`run` cannot fail yet), hence
-/// the temporary `allow(dead_code)`; it can be lifted once the pipelines
-/// of tasks 2.1-5.1 construct the variants.
-#[allow(dead_code)]
+/// onto these variants instead of adding new ones. All variants are now
+/// constructed by production code reachable from `main` (since task 5.2).
 #[derive(Debug, Error)]
 pub enum ConviError {
     /// Reading or writing the input or output file failed (missing or

@@ -35,15 +35,34 @@ const FORBIDDEN_FRAGMENTS: &[&str] = &["ffmpeg", "libav", "gstreamer", "gst-", "
 /// minimp3. Best-effort by design: an unknown offender is still expected to
 /// carry a `-sys` suffix or one of the fragments above.
 const FORBIDDEN_EXACT: &[&str] = &[
-    "audiopus", "libopus", "libvorbis", "libogg", "libvpx", "libsndfile", "openh264", "x264",
-    "x265", "minimp3", "opus", "vorbis", "speex", "soundtouch", "mp3lame-encoder",
+    "audiopus",
+    "libopus",
+    "libvorbis",
+    "libogg",
+    "libvpx",
+    "libsndfile",
+    "openh264",
+    "x264",
+    "x265",
+    "minimp3",
+    "opus",
+    "vorbis",
+    "speex",
+    "soundtouch",
+    "mp3lame-encoder",
 ];
 
 /// The pure-Rust crates task 1.2 must provide for the later pipelines:
 /// CLI parsing, WebM demux + Opus/Vorbis/PCM decode, resampling, MP3
 /// encoding, MP4 box primitives, and typed errors.
 const REQUIRED_CRATES: &[&str] = &[
-    "clap", "symphonia", "symphonia-opus", "rubato", "rusty_mp3", "mp4-core", "thiserror",
+    "clap",
+    "symphonia",
+    "symphonia-opus",
+    "rubato",
+    "rusty_mp3",
+    "mp4-core",
+    "thiserror",
 ];
 
 /// A `cargo tree` output that mirrors the shape of the real one (tree glyphs,
@@ -191,7 +210,9 @@ fn audit_script(args: &[&str], stdin: Option<&str>) -> (bool, String, String) {
                     .write_all(tree.as_bytes())
                     .expect("pipe the tree into scripts/audit_deps.sh");
             }
-            child.wait_with_output().expect("wait for scripts/audit_deps.sh")
+            child
+                .wait_with_output()
+                .expect("wait for scripts/audit_deps.sh")
         }
         None => cmd.output().expect("run scripts/audit_deps.sh"),
     };
@@ -237,7 +258,14 @@ convi v0.1.0
 └── windows-sys v0.101.0
 ";
     let flagged = violations(tree);
-    for expected in ["audiopus", "x264", "minimp3", "opus", "soundtouch", "windows-sys"] {
+    for expected in [
+        "audiopus",
+        "x264",
+        "minimp3",
+        "opus",
+        "soundtouch",
+        "windows-sys",
+    ] {
         assert!(
             flagged.iter().any(|v| v.starts_with(expected)),
             "expected `{expected}` to be flagged; got: {flagged:?}"

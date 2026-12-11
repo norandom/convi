@@ -107,12 +107,18 @@ fn open_as_webm(path: &Path) -> Box<dyn FormatReader> {
     hint.with_extension("webm");
 
     let reader = symphonia::default::get_probe()
-        .probe(&hint, stream, FormatOptions::default(), MetadataOptions::default())
+        .probe(
+            &hint,
+            stream,
+            FormatOptions::default(),
+            MetadataOptions::default(),
+        )
         .unwrap_or_else(|e| panic!("fixture {} must open as WebM/Matroska: {e}", path.display()));
 
     let info = reader.format_info();
     assert_eq!(
-        info.short_name, "matroska",
+        info.short_name,
+        "matroska",
         "fixture {} must be claimed by the Matroska/WebM format reader, got {:?}",
         path.display(),
         info.short_name
@@ -133,7 +139,11 @@ fn codec_of(track: &Track) -> Option<CodecId> {
 
 /// A human-readable description of a track, for failure messages.
 fn describe(track: &Track) -> String {
-    format!("{:?} track with codec {:?}", track.track_type(), codec_of(track))
+    format!(
+        "{:?} track with codec {:?}",
+        track.track_type(),
+        codec_of(track)
+    )
 }
 
 /// Assert the full fixture contract: EBML magic, opens with the
@@ -148,7 +158,8 @@ fn assert_fixture_contract(name: &str, expected: &[Stream]) {
         .and_then(|mut file| file.read_exact(&mut magic))
         .unwrap_or_else(|e| panic!("fixture {} must be readable: {e}", path.display()));
     assert_eq!(
-        magic, EBML_MAGIC,
+        magic,
+        EBML_MAGIC,
         "fixture {} must start with the Matroska/WebM EBML magic 0x1A45DFA3",
         path.display()
     );
