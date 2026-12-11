@@ -11,7 +11,7 @@
   - Observable completion: `convi --help` prints usage and exits 0; running with no arguments prints a usage error and exits 2
   - _Boundary: CLI (cli.rs, main.rs arg parsing)_
   - _Requirements: 4.1, 4.4, 4.5_
-- [ ] 1.4 Create `src/error.rs` with the full `ConviError` enum covering every variant used anywhere in the crate (`Io`, `InvalidWebm`, `NoAudioStream`, `NoVideoStream`, `UnsupportedCodec`, `Decode`, `Encode`, `Mux`, `OutputWrite`) and add the exit-code mapping to `main()` (1.4 owns error mapping in main.rs): 0 on success, 1 on conversion errors with diagnostics on stderr only, 2 on clap usage errors; stdout stays clean. Later tasks must reuse these variants rather than adding new ones
+- [x] 1.4 Create `src/error.rs` with the full `ConviError` enum covering every variant used anywhere in the crate (`Io`, `InvalidWebm`, `NoAudioStream`, `NoVideoStream`, `UnsupportedCodec`, `Decode`, `Encode`, `Mux`, `OutputWrite`) and add the exit-code mapping to `main()` (1.4 owns error mapping in main.rs): 0 on success, 1 on conversion errors with diagnostics on stderr only, 2 on clap usage errors; stdout stays clean. Later tasks must reuse these variants rather than adding new ones
   - Observable completion: a unit test maps every error variant to exit 1 + stderr message, and stdout remains empty
   - _Boundary: error framework (error.rs, main.rs exit-code mapping)_
   - _Requirements: 5.1, 5.3, 5.4_
