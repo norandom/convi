@@ -5,6 +5,10 @@ name: release
 # convi-<target>[.exe] plus SHA256SUMS.
 #
 #   git tag v0.1.0 && git push origin v0.1.0
+#
+# Each target builds in its own runner (a single runner cannot hold the
+# whole matrix on its disk); the publish job merges the artifacts, hashes
+# them and creates the release.
 
 on:
   push:
@@ -23,14 +27,51 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  release:
+  build:
+    name: build (${{ matrix.target }})
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ inputs.tag || github.ref_name }}
+      ASSET: convi-${{ matrix.target }}${{ contains(matrix.target, 'windows') && '.exe' || '' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        target:
+          - x86_64-unknown-linux-musl
+          - aarch64-apple-darwin
+          - x86_64-apple-darwin
+          - x86_64-pc-windows-gnu
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+
+      - name: Free disk space for the toolchain image
+        run: sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/share/boost /opt/hostedtoolcache/CodeQL 2>/dev/null || true
+
+      - name: Build ${{ env.ASSET }}
+        uses: dagger/dagger-for-github@v8.4.1
+        with:
+          version: "0.21.12"
+          verb: call
+          args: -m ./ci build-target --target=${{ matrix.target }} export --path=dist/${{ env.ASSET }}
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.ASSET }}
+          path: dist/${{ env.ASSET }}
+          if-no-files-found: error
+
+  publish:
+    name: publish
+    needs: build
     runs-on: ubuntu-latest
     env:
       TAG: ${{ inputs.tag || github.ref_name }}
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.tag || github.ref_name }}
+          ref: ${{ env.TAG }}
 
       - name: Check the tag matches the crate version
         run: |
@@ -40,17 +81,20 @@ jobs:
             exit 1
           fi
 
-      - name: Build the release assets
-        uses: dagger/dagger-for-github@v8.4.1
+      - uses: actions/download-artifact@v4
         with:
-          version: "0.21.12"
-          verb: call
-          args: -m ./ci release export --path=dist/release
+          path: dist/release
+          merge-multiple: true
 
-      - name: Verify the checksums
-        run: cd dist/release && sha256sum -c SHA256SUMS
+      - name: Checksums
+        run: |
+          cd dist/release
+          ls -l
+          sha256sum convi-* > SHA256SUMS
+          sha256sum -c SHA256SUMS
 
       - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$TAG" dist/release/* --title "$TAG" --generate-notes --verify-tag
+        run: gh release create "$TAG" convi-* SHA256SUMS --title "$TAG" --generate-notes --verify-tag
+        working-directory: dist/release

@@ -103,6 +103,24 @@ func (m *ConviCi) Build(
 	return dist, nil
 }
 
+// BuildTarget cross-compiles exactly one matrix target and returns the
+// executable — the per-target form of Build for CI runners, where building
+// the whole matrix in one container exhausts the runner's disk (four
+// toolchains plus four build trees at once).
+func (m *ConviCi) BuildTarget(
+	// +optional
+	// +defaultPath="/"
+	source *dagger.Directory,
+	target string,
+) (*dagger.File, error) {
+	for _, supported := range defaultTargets {
+		if target == supported {
+			return m.buildBinary(source, target), nil
+		}
+	}
+	return nil, fmt.Errorf("unknown target %q: expected one of %s", target, strings.Join(defaultTargets, ", "))
+}
+
 // Release builds the matrix and renames the binaries to their release asset
 // names — convi-<target>[.exe] — next to a SHA256SUMS file that install.sh and
 // install.ps1 verify against. That is the exact shape

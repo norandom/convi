@@ -1,7 +1,10 @@
 name: ci
 
-# Test, lint and dependency-audit every push to master and every pull request
-# through the same Dagger module developers run locally.
+# Test, lint, dependency-audit and cross-compile every push to master and
+# every pull request through the same Dagger module developers run locally.
+# Each matrix target builds in its own runner: the whole matrix in one
+# container exhausts a standard runner's disk (four toolchains plus four
+# build trees at once).
 
 on:
   push:
@@ -29,17 +32,26 @@ jobs:
           verb: call
           args: -m ./ci ${{ matrix.check }}
 
-  # Cross-compile the whole release matrix on every push, so a broken target
-  # is caught before a tag ever reaches release.yml.
   build:
-    name: build (release matrix)
+    name: build (${{ matrix.target }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        target:
+          - x86_64-unknown-linux-musl
+          - aarch64-apple-darwin
+          - x86_64-apple-darwin
+          - x86_64-pc-windows-gnu
     steps:
       - uses: actions/checkout@v4
 
-      - name: dagger call build
+      - name: Free disk space for the toolchain image
+        run: sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/share/boost /opt/hostedtoolcache/CodeQL 2>/dev/null || true
+
+      - name: dagger call build-target ${{ matrix.target }}
         uses: dagger/dagger-for-github@v8.4.1
         with:
           version: "0.21.12"
           verb: call
-          args: -m ./ci build export --path=dist/
+          args: -m ./ci build-target --target=${{ matrix.target }} export --path=dist/convi
