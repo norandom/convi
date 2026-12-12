@@ -83,3 +83,8 @@ TUI for people who live in a terminal. One set of simple defaults behind
 all of them, no codec menus, no profiles. The working core today is the
 CLI you read about above; the drag-and-drop interface and TUI are the next
 steps on that road.
+
+## License
+
+[MIT](LICENSE) — use it, ship it, fold it into whatever you like.
+
