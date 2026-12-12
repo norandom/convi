@@ -52,6 +52,10 @@ convi input.webm output.mp4   # video + audio: fast-start MP4
   failed conversion cannot damage the file you already had.
 - Exit codes: `0` success, `1` conversion failure (message on stderr),
   `2` usage error. stdout stays clean, so it is safe to script around.
+- On a terminal you get a live progress display while it works — a byte
+  bar and stage updates, ending in a `✓ input → output (size)` line. It
+  all goes to stderr; when your output is piped or redirected, convi is
+  completely silent.
 
 ## What convi is — and is not
 

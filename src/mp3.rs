@@ -108,6 +108,7 @@ use rubato::{Fft, FixedSync, Resampler};
 
 use crate::audio::PcmBuffer;
 use crate::error::ConviError;
+use crate::ui::Ui;
 
 /// The sample rate every MP3 frame carries, in Hz (design.md, Technology
 /// Stack): rubato delivers 44.1 kHz to the encoder, and the first encoder
@@ -149,11 +150,22 @@ impl Mp3Encoder {
     /// partial-output cleanup to the dispatcher, which owns the file.
     /// Failures map onto `ConviError` as the module docs describe:
     /// `Encode` for the resampler and encoder, `Io` for the writer.
-    pub(crate) fn encode_mp3(pcm: &PcmBuffer, writer: &mut impl Write) -> Result<(), ConviError> {
+    pub(crate) fn encode_mp3(
+        pcm: &PcmBuffer,
+        writer: &mut impl Write,
+        ui: &mut Ui,
+    ) -> Result<(), ConviError> {
+        // The stage display for the encode: the PCM is already in memory,
+        // so there is no file position to track — a spinner is the honest
+        // display for work of unknown granularity.
+        ui.stage("resampling to 44.1 kHz stereo");
+
         // Resample first (the design's "resample BEFORE encode"): the
         // whole clip becomes interleaved stereo at 44.1 kHz before any
         // encoder call is made.
         let stereo_44k1 = resample_to_44k1_stereo(pcm)?;
+
+        ui.stage("encoding MP3 (192 kbps CBR)");
 
         let mut encoder = rusty_mp3::Mp3Encoder::new(rusty_mp3::Mp3EncoderConfig {
             bitrate_kbps: OUTPUT_BITRATE_KBPS,
@@ -184,7 +196,10 @@ impl Mp3Encoder {
         // surfaces as `Io` through `?`.
         loop {
             match encoder.next_packet() {
-                Ok(packet) => writer.write_all(&packet)?,
+                Ok(packet) => {
+                    writer.write_all(&packet)?;
+                    ui.tick();
+                }
                 Err(rusty_mp3::Error::Eof) => return Ok(()),
                 Err(other) => {
                     return Err(ConviError::Encode {
@@ -297,7 +312,7 @@ mod tests {
     fn decode_fixture(name: &str) -> PcmBuffer {
         let mut input = WebmInput::open(&fixture_path(name))
             .unwrap_or_else(|error| panic!("the {name} fixture must open as WebM: {error}"));
-        AudioDecoder::decode_audio_to_pcm(&mut input)
+        AudioDecoder::decode_audio_to_pcm(&mut input, &mut Ui::disabled())
             .unwrap_or_else(|error| panic!("the {name} fixture must decode: {error}"))
     }
 
@@ -306,7 +321,7 @@ mod tests {
     /// writer the dispatcher's contract accepts.
     fn encode_to_vec(pcm: &PcmBuffer) -> Vec<u8> {
         let mut stream = Vec::new();
-        Mp3Encoder::encode_mp3(pcm, &mut stream)
+        Mp3Encoder::encode_mp3(pcm, &mut stream, &mut Ui::disabled())
             .unwrap_or_else(|error| panic!("encoding must succeed: {error}"));
         stream
     }
@@ -315,7 +330,7 @@ mod tests {
     /// unexpected success into the same panic an `expect` would produce
     /// (`ConviError` carries `Debug`, `PcmBuffer` deliberately does not).
     fn encode_failure(pcm: &PcmBuffer) -> ConviError {
-        match Mp3Encoder::encode_mp3(pcm, &mut Vec::new()) {
+        match Mp3Encoder::encode_mp3(pcm, &mut Vec::new(), &mut Ui::disabled()) {
             Ok(()) => panic!("encoding must fail, but produced an MP3"),
             Err(error) => error,
         }
@@ -738,7 +753,7 @@ mod tests {
     fn writer_failure_surfaces_as_io_error() {
         let pcm = sine_pcm(44_100, 4_410, &[0.5, 0.35]);
         let mut writer = FailingWriter;
-        let error = match Mp3Encoder::encode_mp3(&pcm, &mut writer) {
+        let error = match Mp3Encoder::encode_mp3(&pcm, &mut writer, &mut Ui::disabled()) {
             Ok(()) => panic!("writing to a failing writer must fail the encode"),
             Err(error) => error,
         };

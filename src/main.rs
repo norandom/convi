@@ -21,6 +21,7 @@ mod convert;
 mod error;
 mod mp3;
 mod mp4;
+mod ui;
 mod webm;
 
 use std::io::{self, Write};

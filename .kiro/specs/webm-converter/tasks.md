@@ -107,6 +107,16 @@
   - _Depends: 8.1, 8.2_
   - _Requirements: 6.1, 6.2, 6.3_
 
+- [x] 9. Terminal progress experience (indicatif)
+- [x] 9.1 `src/ui.rs`: a `Ui` abstraction over indicatif — a stage spinner and a byte progress bar, active only when stderr is a terminal, fully silent otherwise; all frames drawn to stderr (§5.4's stdout cleanliness holds in every mode); redraw throttled to percent steps; error paths clear the display so the diagnostic is the last thing on screen
+  - Observable completion: the unit tests pin the silent-UI contract, the non-terminal detection, and the redraw throttle; a piped run of the release binary leaves stderr and stdout byte-empty; a pty run (`script -qec`) draws the stages and ends with a `✓ in → out (size)` line on stderr, stdout still empty
+  - _Boundary: src/ui.rs_
+  - _Requirements: 5.3, 5.4_
+- [x] 9.2 Wire the pipelines to the UI: `WebmInput` counts the reader's actual byte position behind a shared counter (`CountingSource`); the MP3 decode shows a byte bar and the encode/resample show spinners; the MP4 remux shows a per-pass bar (two labeled passes for the Vorbis shape); `convert` owns the opening stage and the success line
+  - Observable completion: `cargo test` (110 tests) green with the UI threaded through every pipeline signature; clippy clean; `audit_deps.sh` OK — 60 crates, pure Rust only (indicatif and its transitive deps are pure Rust)
+  - _Boundary: src/ui.rs, src/webm.rs, src/audio.rs, src/mp3.rs, src/mp4/mod.rs, src/convert.rs_
+  - _Requirements: 5.3, 5.4_
+
 ## Implementation Notes
 - Symphonia 0.6.1 has no `opus` feature; Opus decode comes from `symphonia-opus` 0.1.3 (pure Rust, MPL-2.0, forbid(unsafe)). Task 3.1 must build a custom `CodecRegistry` (Symphonia defaults + Opus registered at `Tier::Fallback`).
 - rusty_mp3 API (v1.2.5): `Mp3Encoder::new(Mp3EncoderConfig { bitrate_kbps: 192, .. })`, `push_pcm_f32(interleaved, channels, sample_rate)` (first push fixes 44.1 kHz stereo MPEG-1 Layer III), drain via `next_packet` handling `Error::Again`/`Error::Eof`, `finish()` writes the LAME-tag gapless frame. Also exposes `Mp3Decoder` for round-trip testing.

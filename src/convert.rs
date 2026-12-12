@@ -65,6 +65,7 @@ use crate::audio::AudioDecoder;
 use crate::error::ConviError;
 use crate::mp3::Mp3Encoder;
 use crate::mp4;
+use crate::ui::Ui;
 use crate::webm::WebmInput;
 
 /// The format one conversion produces (design.md, "CLI": `enum Target
@@ -194,6 +195,12 @@ pub(crate) fn convert(input: &Path, output: &Path) -> Result<(), ConvertError> {
     // (§4.3 — the unit test pins this by passing a nonexistent input).
     let target = Target::from_output_path(output)?;
 
+    // The terminal progress UI: active only when stderr is a terminal,
+    // fully silent otherwise, and drawing to stderr only — stdout keeps
+    // its §5.4 cleanliness in every mode.
+    let mut ui = Ui::detect();
+    ui.stage(&format!("opening {}", input.display()));
+
     // §1.2/§1.3 — only a well-formed invocation pays for the input:
     // missing/unreadable input surfaces as `Io`, a non-WebM container
     // as `InvalidWebm` (both `Conversion`, exit 1).
@@ -203,9 +210,20 @@ pub(crate) fn convert(input: &Path, output: &Path) -> Result<(), ConvertError> {
     // sibling `.part` file, success renames it into place, and failure
     // deletes it.
     let part = part_path(output);
-    match write_part(target, &mut webm, &part) {
+    match write_part(target, &mut webm, &mut ui, &part) {
         Ok(()) => match rename_into_place(&part, output) {
-            Ok(()) => Ok(()),
+            Ok(()) => {
+                // The one success line convi prints, and only to a
+                // terminal: what was written and how big it is.
+                let size = std::fs::metadata(output).map(|m| m.len()).unwrap_or(0);
+                ui.finish_line(&format!(
+                    "✓ {} → {} ({})",
+                    input.display(),
+                    output.display(),
+                    human_size(size)
+                ));
+                Ok(())
+            },
             // A rename that cannot land leaves the finished `.part`
             // file behind — the same §5.2 leak a failed conversion
             // would leave — so clean it up the same way, best-effort;
@@ -260,7 +278,12 @@ fn part_path(output: &Path) -> PathBuf {
 /// [`ConviError::OutputWrite`] naming the partial file. The cleanup of
 /// the partial file on failure belongs to the caller ([`convert`]),
 /// which owns the file's lifecycle.
-fn write_part(target: Target, input: &mut WebmInput, part: &Path) -> Result<(), ConviError> {
+fn write_part(
+    target: Target,
+    input: &mut WebmInput,
+    ui: &mut Ui,
+    part: &Path,
+) -> Result<(), ConviError> {
     // The dispatcher's output-file lifecycle begins here; a part file
     // that cannot even be created is an output-write failure naming
     // it (§5.1) — and nothing partial exists yet, so the caller's
@@ -276,13 +299,13 @@ fn write_part(target: Target, input: &mut WebmInput, part: &Path) -> Result<(), 
             // encodes to the writer (the decode consumes the input's
             // packet stream, which no later stage of this pipeline
             // needs).
-            let pcm = AudioDecoder::decode_audio_to_pcm(input)?;
-            Mp3Encoder::encode_mp3(&pcm, &mut writer)
+            let pcm = AudioDecoder::decode_audio_to_pcm(input, ui)?;
+            Mp3Encoder::encode_mp3(&pcm, &mut writer, ui)
         }
         Target::Mp4 => {
             // §3.1, §3.2 — the remux drives the muxer itself, from the
             // input's packets straight into the writer.
-            mp4::remux(input, &mut writer)
+            mp4::remux(input, &mut writer, ui)
         }
     };
 
@@ -296,6 +319,17 @@ fn write_part(target: Target, input: &mut WebmInput, part: &Path) -> Result<(), 
             source,
         })
     })
+}
+
+/// The human-facing size of the finished output in the success line:
+/// MiB above a mebibyte, KiB below it.
+fn human_size(bytes: u64) -> String {
+    const MIB: u64 = 1024 * 1024;
+    if bytes >= MIB {
+        format!("{:.1} MiB", bytes as f64 / MIB as f64)
+    } else {
+        format!("{:.1} KiB", bytes as f64 / 1024.0)
+    }
 }
 
 /// Rename the finished `part` file over `output` (§2.3: creating or

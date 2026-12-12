@@ -43,18 +43,63 @@
 //! `allow(dead_code)`s with their justification, not a module blanket.
 
 use std::fs::File;
-use std::io;
+use std::io::{self, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
 
 use symphonia::core::codecs::{CodecId, CodecParameters};
 use symphonia::core::errors::Error as SymphoniaError;
 use symphonia::core::formats::probe::Hint;
 use symphonia::core::formats::{FormatOptions, FormatReader, Track, TrackType};
-use symphonia::core::io::MediaSourceStream;
+use symphonia::core::io::{MediaSource, MediaSourceStream};
 use symphonia::core::meta::MetadataOptions;
 use symphonia::core::packet::Packet;
 
 use crate::error::ConviError;
+
+/// A [`File`] that reports the reader's byte position through a shared
+/// counter — the seam the progress UI reads while the demuxer pulls
+/// packets.
+///
+/// `Read` and `Seek` both move the position, and symphonia's Matroska
+/// reader seeks within the file (cluster index, track re-reads), so both
+/// update the counter; the counter therefore always mirrors the reader's
+/// actual position, front-to-back per pass.
+struct CountingSource {
+    inner: File,
+    progress: Arc<AtomicU64>,
+}
+
+impl Read for CountingSource {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let read = self.inner.read(buf)?;
+        // Reading at EOF must not rewind the position: the counter tracks
+        // where the pass is, not how many bytes the last call moved.
+        if read > 0 {
+            self.progress.fetch_add(read as u64, Ordering::Relaxed);
+        }
+        Ok(read)
+    }
+}
+
+impl Seek for CountingSource {
+    fn seek(&mut self, pos: SeekFrom) -> io::Result<u64> {
+        let at = self.inner.seek(pos)?;
+        self.progress.store(at, Ordering::Relaxed);
+        Ok(at)
+    }
+}
+
+impl MediaSource for CountingSource {
+    fn is_seekable(&self) -> bool {
+        true
+    }
+
+    fn byte_len(&self) -> Option<u64> {
+        self.inner.metadata().ok().map(|metadata| metadata.len())
+    }
+}
 
 /// The media type of one input stream (§1.1): audio or video.
 ///
@@ -106,6 +151,13 @@ pub(crate) struct WebmInput {
     path: PathBuf,
     /// The format reader symphonia's probe selected for the container.
     reader: Box<dyn FormatReader>,
+    /// The input's byte size, captured at open — the progress bar's
+    /// denominator.
+    input_len: u64,
+    /// The byte position of the read pass (the numerator), shared with
+    /// [`WebmInput::bytes_consumed`]. [`WebmInput::reopen`] starts a
+    /// fresh counter with the fresh reader: each pass measures itself.
+    progress: Arc<AtomicU64>,
 }
 
 impl WebmInput {
@@ -134,15 +186,27 @@ impl WebmInput {
         // a file, and the probe would only surface that as an opaque "no
         // suitable format reader" — so fail it here, as the input-access
         // failure of §1.2 it is. (`metadata` itself failing is an `Io`
-        // failure the same way.)
-        if source.metadata()?.is_dir() {
+        // failure the same way.) The same metadata fixes the progress
+        // bar's denominator: the input's byte size.
+        let metadata = source.metadata()?;
+        if metadata.is_dir() {
             return Err(ConviError::Io(io::Error::new(
                 io::ErrorKind::IsADirectory,
                 "the input path is a directory",
             )));
         }
+        let input_len = metadata.len();
 
-        let stream = MediaSourceStream::new(Box::new(source), Default::default());
+        // The bytes-read counter the progress bar reads while the
+        // demuxer pulls packets: the position symphonia's reader is
+        // actually at, not an estimate from packet timestamps.
+        let progress = Arc::new(AtomicU64::new(0));
+        let counting = CountingSource {
+            inner: source,
+            progress: Arc::clone(&progress),
+        };
+
+        let stream = MediaSourceStream::new(Box::new(counting), Default::default());
 
         // Hint the WebM extension, like the fixture probe suite: WebM is
         // the only accepted input format (§1.1), so the path's actual
@@ -186,7 +250,21 @@ impl WebmInput {
         Ok(WebmInput {
             path: path.to_path_buf(),
             reader,
+            input_len,
+            progress,
         })
+    }
+
+    /// The input's byte size — the progress bar's denominator.
+    pub(crate) fn input_len(&self) -> u64 {
+        self.input_len
+    }
+
+    /// The byte position of the current read pass: how far into the input
+    /// the demuxer has actually consumed. [`WebmInput::reopen`] resets
+    /// this — every pass starts at the file's front.
+    pub(crate) fn bytes_consumed(&self) -> u64 {
+        self.progress.load(Ordering::Relaxed)
     }
 
     /// The container's audio and video streams with their codecs (§1.1).

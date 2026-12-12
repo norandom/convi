@@ -116,6 +116,31 @@ So the release builds are now verified online on every push. The repository is p
 
 **End-user download path (verified link by link)**: the raw URL serves `install.sh` byte-identical to the committed script (sha256 `f4b29b81…` both sides, fetched anonymously), and `releases/latest/download/convi-x86_64-unknown-linux-musl` downloads anonymously to a file hashing `82c21aa3…` — exactly the `SHA256SUMS` entry for that asset. The install/checksum/run logic itself was exercised against a mirror in the 8.2 table. The literal `curl … | sh` pipe and a live install run were refused by the development machine's execution guardrail (a `curl | sh` and a script that downloads binaries are precisely what it blocks), so the pipe as a single command was not executed here.
 
+# Terminal Progress Verification (Task 9)
+
+- **Date**: 2026-12-12 (release binary, `cargo build --release`)
+- **Library**: `indicatif` 0.18.6 — the standard Rust progress-bar crate; stderr-only drawing
+
+## What a terminal user sees (`script -qec` pty run of the release binary)
+
+| Pipeline | Stages drawn |
+|---|---|
+| WebM → MP3 | `opening …` spinner → `decoding audio … B/total (rate, eta)` byte bar → `resampling to 44.1 kHz stereo` → `encoding MP3 (192 kbps CBR)` spinner → `✓ in.webm → out.mp3 (354.6 KiB)` |
+| WebM → MP4 | `opening …` → `remuxing video + audio …` byte bar → `writing the MP4 index` → `✓ in.webm → out.mp4 (84.1 KiB)` |
+
+## Contracts preserved
+
+- **Piped/CI runs stay byte-silent**: stderr redirected to a file → exit 0, stderr 0 bytes, stdout 0 bytes (the exact silence the existing suites pin).
+- **stdout stays clean in the terminal case too**: the pty run's stdout is 0 bytes (§5.4) — the progress UI and the success line are stderr-only.
+- **Error paths leave no residue**: `Ui::drop` clears the live display, so a conversion failure ends with the diagnostic as the last thing on screen (pinned by the unit tests' contract and code review; the pty error run was not separately exercised).
+
+## Suite health after threading the UI through every pipeline
+
+`cargo test` → 110 tests green (unit 79, fixture-probe 8, CLI 11, mp3 4, mp4 4, integration fixtures 4); `cargo clippy --all-targets` clean; `scripts/audit_deps.sh` → `OK — 60 crates, pure Rust only` (indicatif, console and the rest are pure Rust — no audit rule trips).
+
+Design note: the progress denominator is the input file's byte size and the numerator is the demuxer's *actual* reader position (`CountingSource` behind symphonia's `MediaSourceStream`), not an estimate from packet timestamps; the Vorbis MP4 shape is two passes over the same file, each with its own labeled bar.
+
+
 
 
 

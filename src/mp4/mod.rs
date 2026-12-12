@@ -123,6 +123,7 @@ use symphonia::core::units::TimeBase;
 
 use crate::audio::{AudioDecoder, PcmBuffer};
 use crate::error::ConviError;
+use crate::ui::Ui;
 use crate::webm::WebmInput;
 
 use mp4_core::Box_;
@@ -1052,7 +1053,11 @@ impl From<Packet> for HeldPacket {
 /// [`ConviError::Mux`] for unusable track data; [`ConviError::Io`]
 /// for input access failures; and whatever the muxer's own stages
 /// report.
-pub(crate) fn remux(input: &mut WebmInput, w: &mut impl Write) -> Result<(), ConviError> {
+pub(crate) fn remux(
+    input: &mut WebmInput,
+    w: &mut impl Write,
+    ui: &mut Ui,
+) -> Result<(), ConviError> {
     // §3.3 — an MP4 output needs a video stream; fail before any
     // output could exist.
     let video_track = input.video_track().ok_or(ConviError::NoVideoStream)?;
@@ -1068,13 +1073,16 @@ pub(crate) fn remux(input: &mut WebmInput, w: &mut impl Write) -> Result<(), Con
         // The one-pass shape: Opus packets pass through alongside the
         // video packets, in the order the container interleaves them.
         Some(AudioPlan::Opus { .. }) | None => {
-            pass_interleaved(input, &video, audio.as_ref(), &mut muxer)?
+            ui.begin_pass("remuxing video + audio", input.input_len());
+            pass_interleaved(input, &video, audio.as_ref(), &mut muxer, ui)?
         }
         // Vorbis decodes through the existing audio pipeline, which
         // consumes the input's packet stream to its end — so the
-        // video pass re-opens the same file for a second read.
-        Some(AudioPlan::Vorbis) => pass_vorbis(input, &video, &mut muxer)?,
+        // video pass re-opens the same file for a second read. Each
+        // pass gets its own labeled bar over the same file size.
+        Some(AudioPlan::Vorbis) => pass_vorbis(input, &video, &mut muxer, ui)?,
     }
+    ui.stage("writing the MP4 index");
     muxer.finalize()
 }
 
@@ -1161,6 +1169,7 @@ fn pass_interleaved<W: Write>(
     video: &VideoPlan,
     opus: Option<&AudioPlan>,
     muxer: &mut Mp4Muxer<W>,
+    ui: &mut Ui,
 ) -> Result<(), ConviError> {
     let (first_video, held) = hold_until_first_video(input, video)?;
     let video_id = muxer.add_video_track(
@@ -1199,6 +1208,7 @@ fn pass_interleaved<W: Write>(
         )?;
     }
     while let Some(packet) = input.next_packet()? {
+        ui.set_bytes(input.bytes_consumed());
         let packet = HeldPacket::from(packet);
         write_packet(
             muxer,
@@ -1221,9 +1231,14 @@ fn pass_vorbis<W: Write>(
     input: &mut WebmInput,
     video: &VideoPlan,
     muxer: &mut Mp4Muxer<W>,
+    ui: &mut Ui,
 ) -> Result<(), ConviError> {
-    let pcm = AudioDecoder::decode_audio_to_pcm(input)?;
+    // Pass one of two: the audio decode consumes the file's packets
+    // front to back, with its own bar.
+    ui.begin_pass("decoding Vorbis audio (pass 1 of 2)", input.input_len());
+    let pcm = AudioDecoder::decode_audio_to_pcm(input, ui)?;
     let mut fresh = input.reopen()?;
+    ui.begin_pass("remuxing video (pass 2 of 2)", fresh.input_len());
 
     let (first_video, held) = hold_until_first_video(&mut fresh, video)?;
     // Video first, then the LPCM track of the decode — the moov's
@@ -1267,6 +1282,7 @@ fn pass_vorbis<W: Write>(
         )?;
     }
     while let Some(packet) = fresh.next_packet()? {
+        ui.set_bytes(fresh.bytes_consumed());
         let packet = HeldPacket::from(packet);
         write_packet(
             muxer,
@@ -1889,7 +1905,7 @@ mod tests {
         let mut input = WebmInput::open(&fixture_path(fixture))
             .unwrap_or_else(|error| panic!("the {fixture} fixture must open: {error}"));
         let mut out = Vec::new();
-        remux(&mut input, &mut out)
+        remux(&mut input, &mut out, &mut Ui::disabled())
             .unwrap_or_else(|error| panic!("the {fixture} fixture must remux: {error}"));
         out
     }
@@ -2160,7 +2176,7 @@ mod tests {
         // existing audio pipeline.
         let mut decode_input = WebmInput::open(&fixture_path("vorbis+vp8.webm"))
             .expect("the vorbis+vp8 fixture must open");
-        let pcm = AudioDecoder::decode_audio_to_pcm(&mut decode_input)
+        let pcm = AudioDecoder::decode_audio_to_pcm(&mut decode_input, &mut Ui::disabled())
             .expect("the Vorbis track must decode");
         assert_eq!(pcm.sample_rate(), 44_100);
         assert_eq!(pcm.channels(), 2);
@@ -2319,7 +2335,7 @@ mod tests {
             .expect("the opus-only fixture must open");
         let mut out = Vec::new();
 
-        let result = remux(&mut input, &mut out);
+        let result = remux(&mut input, &mut out, &mut Ui::disabled());
 
         match result {
             Err(ConviError::NoVideoStream) => {}

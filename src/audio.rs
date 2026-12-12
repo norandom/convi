@@ -59,6 +59,7 @@ use symphonia::core::errors::Error as SymphoniaError;
 use symphonia_opus::OpusDecoder;
 
 use crate::error::ConviError;
+use crate::ui::Ui;
 use crate::webm::WebmInput;
 
 /// The MP3 pipeline's audio decode stage (design.md, "Components and
@@ -87,11 +88,18 @@ impl AudioDecoder {
     /// `UnsupportedCodec` for a codec no registered decoder decodes
     /// (§5.1), `Decode` for everything malformed along the way (§5.1), and
     /// `Io` for input-access failures (§1.2).
-    pub(crate) fn decode_audio_to_pcm(input: &mut WebmInput) -> Result<PcmBuffer, ConviError> {
+    pub(crate) fn decode_audio_to_pcm(
+        input: &mut WebmInput,
+        ui: &mut Ui,
+    ) -> Result<PcmBuffer, ConviError> {
         // §2.2 — the container's MP3-relevant stream is its audio track;
         // without one there is nothing to decode and the pipeline fails
         // before any output could exist.
         let track = input.audio_track().ok_or(ConviError::NoAudioStream)?;
+
+        // The progress display for this pass: bytes of the input actually
+        // consumed, the honest measure of a front-to-back demux.
+        ui.begin_pass("decoding audio", input.input_len());
 
         // The demuxer fills codec parameters for every track it lists; an
         // audio track without usable ones cannot be decoded at all.
@@ -113,6 +121,10 @@ impl AudioDecoder {
         let mut spec: Option<(u32, usize)> = None;
 
         while let Some(packet) = input.next_packet()? {
+            // The bar follows the demuxer's actual position in the file
+            // (redrawing at most once per percent of the input).
+            ui.set_bytes(input.bytes_consumed());
+
             // A packet belongs to exactly one track: only the selected
             // audio track's packets are decoded, the rest are skipped.
             if packet.track_id != track.id {
@@ -316,10 +328,11 @@ mod tests {
 
     /// Decode fixture `name` end to end, panicking with the error if it
     /// fails: the happy-path tests share the open-and-decode sequence.
+    /// The UI is the silent one — a decode under test draws nothing.
     fn decode_fixture(name: &str) -> PcmBuffer {
         let mut input = WebmInput::open(&fixture_path(name))
             .unwrap_or_else(|error| panic!("the {name} fixture must open as WebM: {error}"));
-        AudioDecoder::decode_audio_to_pcm(&mut input)
+        AudioDecoder::decode_audio_to_pcm(&mut input, &mut Ui::disabled())
             .unwrap_or_else(|error| panic!("the {name} fixture must decode: {error}"))
     }
 
@@ -330,7 +343,7 @@ mod tests {
     /// sample vector is noise in test output) — so this helper turns an
     /// unexpected success into the same panic an `expect` would produce.
     fn decode_failure(input: &mut WebmInput) -> ConviError {
-        match AudioDecoder::decode_audio_to_pcm(input) {
+        match AudioDecoder::decode_audio_to_pcm(input, &mut Ui::disabled()) {
             Ok(_) => panic!("decoding must fail, but produced PCM"),
             Err(error) => error,
         }
@@ -447,7 +460,7 @@ mod tests {
 
         let mut input = WebmInput::open(&path)
             .unwrap_or_else(|error| panic!("the corrupted fixture must still open: {error}"));
-        let result = AudioDecoder::decode_audio_to_pcm(&mut input);
+        let result = AudioDecoder::decode_audio_to_pcm(&mut input, &mut Ui::disabled());
 
         // Keep the system temp dir clean whatever happens next — the
         // decode result is already captured, so even an unexpected success
