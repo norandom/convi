@@ -100,10 +100,10 @@
   - _Boundary: install.ps1_
   - _Notes: written and reviewed, but not executed — no PowerShell host on the development machine (Linux), so Windows behaviour is unverified_
   - _Requirements: 6.1, 6.2, 6.3_
-- [ ] 8.4 GitHub Actions: `ci.yml` runs `dagger call -m ./ci {test,clippy,audit}` on pushes to master and pull requests; `release.yml` builds the assets through Dagger on a `v*` tag, verifies `SHA256SUMS`, rejects a tag that disagrees with the Cargo.toml version, and publishes with `gh release create`
-  - Observable completion: the first `git push origin v0.1.0` produces a release whose four assets pass `sha256sum -c` and install with `curl … | sh`
+- [ ] 8.4 GitHub Actions: `ci.yml` runs `dagger call -m ./ci {test,clippy,audit}` and one `build-target` job per matrix target on pushes to master and pull requests; `release.yml` fans the build out the same way on a `v*` tag, merges the artifacts, regenerates and verifies `SHA256SUMS`, rejects a tag that disagrees with the Cargo.toml version, and publishes with `gh release create`
+  - Observable completion: a push to master leaves all seven `ci` jobs green online (verified: run 48960866181, 2026-12-12); the first `git push origin v0.1.0` produces a release whose four assets pass `sha256sum -c` and install with `curl … | sh`
   - _Boundary: .github/workflows/_
-  - _Notes: both workflows parse as YAML and the tag/version check is exercised locally, but Actions cannot run on the development machine — the first real run is the gate. Publishing also requires the repository to be public (or authenticated downloads)._
+  - _Notes: the ci side is verified online; release.yml awaits the first tag push (it publishes a release, so it is a user decision). One all-in-one build job failed online with "No space left on device" — the per-target split and the disk-cleanup step are the fix, not decoration._
   - _Depends: 8.1, 8.2_
   - _Requirements: 6.1, 6.2, 6.3_
 

@@ -92,8 +92,25 @@ The installed binary was executed (`--version`) as part of each successful run. 
 
 Written and reviewed, never executed: the development machine is Linux with no PowerShell host. Windows detection, `Get-FileHash`, `%LOCALAPPDATA%` install and the user-PATH update are therefore unproven.
 
-## GitHub Actions (8.4) — unverified
+## GitHub Actions (8.4) — first runs
 
-`ci.yml` (test/clippy/audit matrix) and `release.yml` (build → `sha256sum -c` → `gh release create`, with a tag/Cargo.toml version guard) both parse as YAML, and the version-guard shell logic was exercised locally (match and mismatch). Neither workflow has run: Actions executes only on GitHub, so the first `v*` tag push is the real gate. `gh release create --verify-tag` also requires the tag to exist and the repo to be public for anonymous downloads.
+**Run 1** (`973952d`, all-in-one build job): `test` 2m08s ✓, `clippy` ✓, `audit` ✓ — but `build (release matrix)` **failed after 6m27s**: `error: failed to build archive … symphonia-format-isomp4.rlib: No space left on device (os error 28)`. One runner cannot hold the whole matrix: the cargo-zigbuild image (6.8 GB) plus four toolchains and four build trees exceed `ubuntu-latest`'s disk.
+
+**Fix**: `BuildTarget(source, target)` in the Dagger module (single target, rejects targets outside the matrix; verified locally — exports the musl binary and refuses `bogus-target`), and both workflows now fan out one runner per target, with a disk-cleanup step; `release.yml`'s publish job merges the four artifacts and generates `SHA256SUMS` itself.
+
+**Run 2** (`02ff173`, run id 48960866181): **all 7 jobs green** —
+
+| Job | Conclusion |
+|---|---|
+| test | success |
+| clippy | success |
+| audit | success |
+| build (x86_64-unknown-linux-musl) | success |
+| build (aarch64-apple-darwin) | success |
+| build (x86_64-apple-darwin) | success |
+| build (x86_64-pc-windows-gnu) | success |
+
+So the release builds are now verified online on every push. `release.yml` itself has still never run — it fires on a `v*` tag, and none has been pushed; publishing the first release (and with it a real `curl | sh` end-to-end) is the remaining gate. The repository is public since 2026-12-12, so anonymous downloads will work once a release exists.
+
 
 
