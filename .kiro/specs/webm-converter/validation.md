@@ -63,3 +63,37 @@ The exported musl binary was also exercised end-to-end: `convi tests/fixtures/op
 - `ghcr.io` intermittently times out while resolving the zig image from the engine's network (`TLS handshake timeout`); a retry succeeds, and a one-time `docker pull ghcr.io/rust-cross/cargo-zigbuild:latest` keeps the image in the local store.
 - The macOS and Windows binaries are cross-linked by zig, not executed here: their runtime behaviour on-target is not covered by this validation.
 
+# Distribution Verification (Task 8)
+
+- **Date**: 2026-12-12
+- **Repo**: `norandom/convi` (still private at validation time; no release published, so no end-user download has happened yet)
+
+## Release assets (8.1)
+
+`dagger call -m ./ci release export --path=dist/release` → exit 0, five files: the four `convi-<target>[.exe]` binaries plus `SHA256SUMS`. `(cd dist/release2 && sha256sum -c SHA256SUMS)` reports **OK for all four**.
+
+**Defect found and fixed here**: the first implementation hashed the binaries client-side from `File.Contents`, which returns a string — the resulting `SHA256SUMS` matched none of the exported files (`sha256sum -c` reported 4 mismatches). The digests are now computed with `sha256sum` inside the container, and the self-check passes.
+
+## install.sh (8.2)
+
+Run against a local mirror (`CONVI_BASE_URL=file://…/target/fakerel`):
+
+| Case | Result |
+|---|---|
+| latest, valid `SHA256SUMS` | `checksum verified`, `installed convi 0.1.0 to <dir>/convi`, PATH hint printed |
+| `--version v0.1.0` | resolves `releases/download/v0.1.0/…`, installs |
+| no release at the URL | exit 1, message names the URL and suggests `GITHUB_TOKEN` |
+| `--bogus` / `--help` | usage error / usage text |
+| real `github.com/norandom/convi` URL (no release exists) | exit 1 with the same diagnostic — the live path fails cleanly rather than hanging |
+
+The installed binary was executed (`--version`) as part of each successful run. Not verified: the checksum-mismatch branch and the API fallback for a private repository (needs a token); the latter is reachable only while the repo stays private.
+
+## install.ps1 (8.3) — unverified
+
+Written and reviewed, never executed: the development machine is Linux with no PowerShell host. Windows detection, `Get-FileHash`, `%LOCALAPPDATA%` install and the user-PATH update are therefore unproven.
+
+## GitHub Actions (8.4) — unverified
+
+`ci.yml` (test/clippy/audit matrix) and `release.yml` (build → `sha256sum -c` → `gh release create`, with a tag/Cargo.toml version guard) both parse as YAML, and the version-guard shell logic was exercised locally (match and mismatch). Neither workflow has run: Actions executes only on GitHub, so the first `v*` tag push is the real gate. `gh release create --verify-tag` also requires the tag to exist and the repo to be public for anonymous downloads.
+
+

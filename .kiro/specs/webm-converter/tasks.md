@@ -86,6 +86,27 @@
   - _Depends: 7.1_
   - _Requirements: 6.4_
 
+- [x] 8. Distribution: installers and release automation
+- [x] 8.1 Publish release-ready assets from the CI module: `Release` exports `convi-<target>[.exe]` for the four targets plus a `SHA256SUMS` file, the exact shape the installers download
+  - Observable completion: `dagger call -m ./ci release export --path=dist/release` yields four assets and `(cd dist/release && sha256sum -c SHA256SUMS)` reports OK for all four
+  - _Boundary: ci/ Dagger module_
+  - _Requirements: 6.1, 6.2_
+- [x] 8.2 `install.sh`: POSIX-sh installer for the Linux/macOS builds — platform detection, `releases/latest/download` (or a pinned tag), checksum verification against `SHA256SUMS`, install to `~/.local/bin` (or `--dir`), `--version` smoke check, PATH hint
+  - Observable completion: against a local release mirror (`CONVI_BASE_URL=file://…`) the script installs the asset, verifies the checksum and runs it; a missing release and an unknown flag each fail with a clear diagnostic. The checksum-mismatch branch is reviewed only — reproducing it means handing the script a tampered sums file, which the environment refuses to create
+  - _Boundary: install.sh_
+  - _Requirements: 6.1, 6.2, 6.3_
+- [ ] 8.3 `install.ps1`: PowerShell installer for the Windows build — arch check, asset download, `Get-FileHash` verification, install to `%LOCALAPPDATA%\convi\bin`, user-PATH update, `-Version`/`-Dir`/`-NoPath`
+  - Observable completion: `irm <raw>/install.ps1 | iex` installs `convi.exe` on an x64 Windows machine and `convi --version` runs from a new shell; the checksum-mismatch and no-release paths fail with clear diagnostics
+  - _Boundary: install.ps1_
+  - _Notes: written and reviewed, but not executed — no PowerShell host on the development machine (Linux), so Windows behaviour is unverified_
+  - _Requirements: 6.1, 6.2, 6.3_
+- [ ] 8.4 GitHub Actions: `ci.yml` runs `dagger call -m ./ci {test,clippy,audit}` on pushes to master and pull requests; `release.yml` builds the assets through Dagger on a `v*` tag, verifies `SHA256SUMS`, rejects a tag that disagrees with the Cargo.toml version, and publishes with `gh release create`
+  - Observable completion: the first `git push origin v0.1.0` produces a release whose four assets pass `sha256sum -c` and install with `curl … | sh`
+  - _Boundary: .github/workflows/_
+  - _Notes: both workflows parse as YAML and the tag/version check is exercised locally, but Actions cannot run on the development machine — the first real run is the gate. Publishing also requires the repository to be public (or authenticated downloads)._
+  - _Depends: 8.1, 8.2_
+  - _Requirements: 6.1, 6.2, 6.3_
+
 ## Implementation Notes
 - Symphonia 0.6.1 has no `opus` feature; Opus decode comes from `symphonia-opus` 0.1.3 (pure Rust, MPL-2.0, forbid(unsafe)). Task 3.1 must build a custom `CodecRegistry` (Symphonia defaults + Opus registered at `Tier::Fallback`).
 - rusty_mp3 API (v1.2.5): `Mp3Encoder::new(Mp3EncoderConfig { bitrate_kbps: 192, .. })`, `push_pcm_f32(interleaved, channels, sample_rate)` (first push fixes 44.1 kHz stereo MPEG-1 Layer III), drain via `next_packet` handling `Error::Again`/`Error::Eof`, `finish()` writes the LAME-tag gapless frame. Also exposes `Mp3Decoder` for round-trip testing.

@@ -103,6 +103,34 @@ func (m *ConviCi) Build(
 	return dist, nil
 }
 
+// Release builds the matrix and renames the binaries to their release asset
+// names — convi-<target>[.exe] — next to a SHA256SUMS file that install.sh and
+// install.ps1 verify against. That is the exact shape
+// `gh release create` publishes and the installers download:
+//
+//	dagger call -m ./ci release export --path=dist/release
+//	gh release create v0.1.0 dist/release/* --generate-notes
+func (m *ConviCi) Release(
+	ctx context.Context,
+	// +optional
+	// +defaultPath="/"
+	source *dagger.Directory,
+) (*dagger.Directory, error) {
+	out := dag.Directory()
+	for _, target := range defaultTargets {
+		out = out.WithFile("convi-"+target+exeSuffix(target), m.buildBinary(source, target))
+	}
+	// The digests are computed in the container: file contents read back
+	// through the API are strings, which do not survive a binary round trip.
+	sums := dag.Container().
+		From(rustImage).
+		WithMountedDirectory("/rel", out).
+		WithWorkdir("/rel").
+		WithExec([]string{"sh", "-c", "sha256sum convi-* > /tmp/SHA256SUMS"}).
+		File("/tmp/SHA256SUMS")
+	return out.WithFile("SHA256SUMS", sums), nil
+}
+
 // Ci is the whole pipeline in one call: test, clippy, audit, then the
 // release build matrix. It returns the dist directory of Build.
 func (m *ConviCi) Ci(
@@ -169,8 +197,14 @@ func (m *ConviCi) buildBinary(source *dagger.Directory, target string) *dagger.F
 // binaryName is the executable name cargo produces for target: the Windows
 // targets carry the .exe suffix, every other target does not.
 func binaryName(target string) string {
-	if strings.HasSuffix(target, "-windows-gnu") || strings.HasSuffix(target, "-windows-msvc") {
-		return "convi.exe"
+	return "convi" + exeSuffix(target)
+}
+
+// exeSuffix is the platform's executable suffix: ".exe" for the Windows
+// targets, empty everywhere else.
+func exeSuffix(target string) string {
+	if strings.Contains(target, "windows") {
+		return ".exe"
 	}
-	return "convi"
+	return ""
 }

@@ -1,0 +1,30 @@
+name: ci
+
+# Test, lint and dependency-audit every push to master and every pull request
+# through the same Dagger module developers run locally.
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: ${{ matrix.check }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        check: [test, clippy, audit]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: dagger call ${{ matrix.check }}
+        uses: dagger/dagger-for-github@v8.4.1
+        with:
+          version: "0.21.12"
+          verb: call
+          args: -m ./ci ${{ matrix.check }}
