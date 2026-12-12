@@ -28,3 +28,18 @@ jobs:
           version: "0.21.12"
           verb: call
           args: -m ./ci ${{ matrix.check }}
+
+  # Cross-compile the whole release matrix on every push, so a broken target
+  # is caught before a tag ever reaches release.yml.
+  build:
+    name: build (release matrix)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: dagger call build
+        uses: dagger/dagger-for-github@v8.4.1
+        with:
+          version: "0.21.12"
+          verb: call
+          args: -m ./ci build export --path=dist/
