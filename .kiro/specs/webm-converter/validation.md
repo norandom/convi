@@ -30,3 +30,36 @@
 **Fix** (`src/mp4/mod.rs`, `av1_private_obus`): detect the configuration record by its `0x81` first byte (no OBU header ever sets the top bit), strip the 4-byte prefix, parse the sequence header from the remaining config OBUs, carry the record's `initial_presentation_delay` into the `av1C` when present, and pass the stripped OBUs as the `av1C` `configOBUs`. Bare-OBUs CodecPrivate (the fixtures' shape) is untouched. Regression test `av1_codec_private_with_config_record_prefix_parses` pins the parse with the real capture's 21-byte CodecPrivate (profile 0, level_idx 12, 8-bit 4:2:0) plus the delay-present and bare-OBUs shapes. No fixture exists with this shape — the unit test carries the real-world bytes.
 
 After the fix, all 14 conversions pass as recorded above; the full `cargo test` suite (107 tests) is green and `cargo clippy --all-targets` is clean.
+
+# CI Pipeline Verification (Task 7)
+
+- **Date**: 2026-12-12
+- **Dagger**: v0.21.12 (engine + CLI), Go SDK module `ci/` (name `convi-ci`)
+
+## Test / clippy / audit (tasks 7.1, 7.3)
+
+| Command | Result |
+|---|---|
+| `dagger call -m ./ci test` | green — all suites (107 tests) pass in the `rust:1.100.0` container |
+| `dagger call -m ./ci clippy` | clean — `--all-targets`, warnings are errors (`rustup component add clippy` needed first: the pinned toolchain channel installs without it) |
+| `dagger call -m ./ci audit` | `audit: OK — 54 crates, pure Rust only` |
+| `dagger call -m ./ci audit --source=./<doctored crate with minimp3>` | exit 1 — `audit: FAIL — native -sys binding crates: minimp3-sys` + `audit: FAIL — known native media-library crates: minimp3` |
+
+## Release matrix (task 7.2)
+
+`dagger call -m ./ci build export --path=dist/` → exit 0, four self-contained binaries:
+
+| Target | Artifact | Probe |
+|---|---|---|
+| `x86_64-unknown-linux-musl` | `dist/x86_64-unknown-linux-musl/convi` (3.4 MB) | ELF 64-bit, **statically linked**; `ldd` → "not a dynamic executable" |
+| `aarch64-apple-darwin` | `dist/aarch64-apple-darwin/convi` (3.4 MB) | Mach-O 64-bit arm64 executable |
+| `x86_64-apple-darwin` | `dist/x86_64-apple-darwin/convi` (4.0 MB) | Mach-O 64-bit x86_64 executable |
+| `x86_64-pc-windows-gnu` | `dist/x86_64-pc-windows-gnu/convi.exe` (4.8 MB) | PE32+ console executable, x86-64 |
+
+The exported musl binary was also exercised end-to-end: `convi tests/fixtures/opus+vp9.webm out.mp3` and `… out.mp4` both exit 0 and write non-empty outputs, so the release artifact — not just the host build — converts both formats.
+
+## Notes
+
+- `ghcr.io` intermittently times out while resolving the zig image from the engine's network (`TLS handshake timeout`); a retry succeeds, and a one-time `docker pull ghcr.io/rust-cross/cargo-zigbuild:latest` keeps the image in the local store.
+- The macOS and Windows binaries are cross-linked by zig, not executed here: their runtime behaviour on-target is not covered by this validation.
+

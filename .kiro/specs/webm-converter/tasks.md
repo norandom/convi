@@ -1,6 +1,6 @@
 # Implementation Plan
 
-- [ ] 1. Foundation: crate scaffolding, pure-Rust dependencies, CLI/error skeleton, test fixtures
+- [x] 1. Foundation: crate scaffolding, pure-Rust dependencies, CLI/error skeleton, test fixtures
 - [x] 1.1 Create the Cargo crate at the repo root: `Cargo.toml` (binary name `convi`), `Cargo.lock`, pinned `rust-toolchain.toml`, `.gitignore` for `target/` and `dist/`, plus a stub `src/main.rs` so the crate has a buildable target
   - Observable completion: `cargo build --release` succeeds and produces `target/release/convi`
   - _Requirements: 6.1_
@@ -19,13 +19,13 @@
   - Observable completion: a throwaway probe using symphonia directly (independent of `src/webm.rs`, which does not exist yet) confirms each fixture opens as WebM with the expected streams
   - _Requirements: 1.1, 2.1, 3.1_
 
-- [ ] 2. WebM demux layer (`src/webm.rs`)
+- [x] 2. WebM demux layer (`src/webm.rs`)
 - [x] 2.1 Implement `WebmInput`: open a file, discover audio/video streams and their codecs via symphonia; missing/unreadable/non-WebM input maps to the existing `Io`/`InvalidWebm` variants. Not parallel: uses fixtures from 1.5 (covered by ordering)
   - Observable completion: opening each fixture lists the correct audio/video streams; opening a non-WebM file fails with `InvalidWebm`
   - _Boundary: WebmInput_
   - _Requirements: 1.1, 1.2, 1.3_
 
-- [ ] 3. WebM to MP3 pipeline (`src/audio.rs`, `src/mp3.rs`)
+- [x] 3. WebM to MP3 pipeline (`src/audio.rs`, `src/mp3.rs`)
 - [x] 3.1 Decode the selected audio track (Opus/Vorbis) to PCM via symphonia decoders; input with no audio stream fails with `NoAudioStream` and creates no output file. Not parallel: needs `WebmInput` from 2.1 (covered by ordering)
   - Observable completion: decoding the opus and vorbis fixtures yields non-empty PCM at the source sample rate
   - _Boundary: AudioDecoder (audio.rs)_
@@ -35,7 +35,7 @@
   - _Boundary: Mp3Encoder (mp3.rs)_
   - _Requirements: 2.1_
 
-- [ ] 4. WebM to MP4 pipeline (`src/mp4/mod.rs`, `src/mp4/boxes.rs`)
+- [x] 4. WebM to MP4 pipeline (`src/mp4/mod.rs`, `src/mp4/boxes.rs`)
 - [x] 4.1 (P) Implement ISO-BMFF box writing (`boxes.rs`) on `mp4-core`/`iso_bmff` primitives: `ftyp`/`moov`/`mdat`, sample entries for vp08/vp09/av01 video, Opus (with `dOps`) and sowt LPCM audio. Parallel-safe: touches only `src/mp4/boxes.rs`, needs only the 1.2 dependencies
   - Observable completion: a unit test serializes a minimal MP4 that symphonia's MP4 demuxer parses back with the expected track
   - _Boundary: Mp4Muxer (boxes.rs)_
@@ -45,7 +45,7 @@
   - _Boundary: Mp4Muxer (mod.rs)_
   - _Requirements: 3.1, 3.2, 3.3, 5.1_
 
-- [ ] 5. Integration: dispatch and end-to-end wiring (`src/convert.rs`, `src/main.rs`)
+- [x] 5. Integration: dispatch and end-to-end wiring (`src/convert.rs`, `src/main.rs`)
 - [x] 5.1 Implement `src/convert.rs`: route by output extension to the MP3 or MP4 pipeline; unknown extension returns a usage error (exit 2 semantics) before the input is read; shared atomic output write: write `<output>.part`, rename on success, delete the partial file on failure
   - Observable completion: calling `convert()` directly with an unknown extension fails before any input read, and a forced mid-conversion failure leaves neither the output file nor a `.part` file behind (also exercised end-to-end in 6.2)
   - _Boundary: Converter dispatch (convert.rs)_
@@ -56,7 +56,7 @@
   - _Depends: 3.2, 4.2_
   - _Requirements: 4.1, 4.3, 5.3, 5.4_
 
-- [ ] 6. Validation: automated tests
+- [x] 6. Validation: automated tests
 - [x] 6.1 Unit tests (`tests/cli.rs`): output-extension inference, error-to-exit-code mapping (stderr only, stdout clean), MP4 box serialization, MP3 frame header sanity
   - Observable completion: `cargo test` unit suite is green
   - _Boundary: tests/cli.rs_
@@ -70,17 +70,17 @@
   - Observable completion: all 14 conversions (7 files x 2 formats) exit 0 and probe correctly
   - _Requirements: 2.1, 3.1, 5.3, 6.1_
 
-- [ ] 7. Dagger CI module (`ci/`)
-- [ ] 7.1 Scaffold the Dagger module (Go SDK): `ci/dagger.json`, `ci/go.mod`, `ci/main.go` with `Test` and `Clippy` functions running cargo in a pinned Rust container mounted over the repo
+- [x] 7. Dagger CI module (`ci/`)
+- [x] 7.1 Scaffold the Dagger module (Go SDK): `ci/dagger.json`, `ci/go.mod`, `ci/main.go` with `Test` and `Clippy` functions running cargo in a pinned Rust container mounted over the repo
   - Observable completion: `dagger call -m ./ci test` and `dagger call -m ./ci clippy` pass locally
   - _Boundary: ci/ Dagger module_
   - _Requirements: 6.3_
-- [ ] 7.2 Add the `Build` matrix function using cargo-zigbuild in the `ghcr.io/rust-cross/cargo-zigbuild` image for x86_64-unknown-linux-musl, aarch64-apple-darwin, x86_64-apple-darwin, x86_64-pc-windows-gnu
+- [x] 7.2 Add the `Build` matrix function using cargo-zigbuild in the `ghcr.io/rust-cross/cargo-zigbuild` image for x86_64-unknown-linux-musl, aarch64-apple-darwin, x86_64-apple-darwin, x86_64-pc-windows-gnu
   - Observable completion: `dagger call -m ./ci build export --path=dist/` produces `dist/<target>/convi[.exe]` for all four targets; the linux-musl binary is fully static (`ldd` reports "not a dynamic executable")
   - _Boundary: ci/ Dagger module_
   - _Depends: 7.1_
   - _Requirements: 6.1, 6.2, 6.3_
-- [ ] 7.3 Add the CI dependency-audit step: fail the pipeline if `cargo tree` lists any ffmpeg/libav*/gstreamer/lame-related crate or native media library
+- [x] 7.3 Add the CI dependency-audit step: fail the pipeline if `cargo tree` lists any ffmpeg/libav*/gstreamer/lame-related crate or native media library
   - Observable completion: `dagger call -m ./ci audit` passes on the current tree and fails when a forbidden crate is artificially added
   - _Boundary: ci/ Dagger module_
   - _Depends: 7.1_
@@ -97,3 +97,5 @@
 - Task 4.2 (from review): Mp4Muxer remux is reviewer-verified byte-identical for all fixtures (faststart ftyp->moov->mdat, elst pre-skip 312, stss bit-parsed from VP8/VP9/AV1 frame markers since symphonia 0.6 has no keyframe flag, Vorbis two-pass via WebmInput::reopen). AV1 sequence-header parser had two spec bugs caught in review (reduced_still_picture phantom frame-id bits; phantom buffer_model f(5)) — lesson: hand-built test headers must use NONZERO values past every branch so bit-desyncs cannot pass by collision with zeros, and test writers must not mirror reader bugs. No AV1 fixture exists; parser is pinned by spec-shaped nonzero-value tests only. Non-tested (suggestion level): negative-video-pts->Mux guard, vorbis test compares only sample 0 (reviewer verified all 226 independently).
 - MP4 timescales (4.2 decisions): video 90 kHz, Opus 48 kHz (opus_in_isobmff mandate), sowt = sample rate; movie timescale follows the edit-bearing audio track.
 - Task 6.3 finding (fixed in 6.3): real YouTube AV1 captures carry the full MP4-style 4-byte `AV1CodecConfigurationRecord` (marker|version 0x81, profile/level, tier/bitdepth/monochrome/subsampling, presentation-delay byte) in the WebM CodecPrivate, not bare config OBUs — the record's marker bit is the OBU forbidden_bit and failed the OBU walk. `av1_private_obus` (src/mp4/mod.rs) detects and strips the record, carries its `initial_presentation_delay` into `av1C` when present, and passes the stripped OBUs as `configOBUs`; bare-OBUs private is unchanged. Regression test uses the real capture's 21-byte CodecPrivate. Results: validation.md (all 14 conversions exit 0, probe correct, durations within ~10 ms).
+- Task 7 (module shape): every function takes an optional `source` (`// +optional` + `// +defaultPath="/"`), so `dagger call -m ./ci <fn>` from the repo root needs no arguments. `Test`/`Clippy`/`Audit` run on `rust:1.100.0` (matching rust-toolchain.toml) with the cargo registry cached; `Build` uses `ghcr.io/rust-cross/cargo-zigbuild:latest` with `RUSTUP_HOME`/`CARGO_HOME` redirected into cache volumes (rustup per target, since the four targets build concurrently) so the pinned toolchain and registry are paid for once. `ci` runs test → clippy → audit → build.
+- Task 7 (gotchas): the `rust:1.100.0` image ships no clippy component for the rust-toolchain.toml-pinned channel, so `Clippy` runs `rustup component add clippy` first — expected, not drift. The module strips `target/` and `dist/` from the mounted source (`clean()`), because a local `dagger call` would otherwise upload a 1.2 GB build tree. `ghcr.io` intermittently times out resolving the zig image from the engine's network (`TLS handshake timeout`, a retry fixes it); `docker pull ghcr.io/rust-cross/cargo-zigbuild:latest` once keeps it in the local image store. `Build` returns `<target>/convi[.exe]` at the top level (not `dist/<target>/…`), which is what makes `export --path=dist/` land at `dist/<target>/convi[.exe]`.

@@ -1,0 +1,7 @@
+{
+  "name": "convi-ci",
+  "engineVersion": "v0.21.12",
+  "sdk": {
+    "source": "go"
+  }
+}
