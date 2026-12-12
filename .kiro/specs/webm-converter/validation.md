@@ -110,7 +110,12 @@ Written and reviewed, never executed: the development machine is Linux with no P
 | build (x86_64-apple-darwin) | success |
 | build (x86_64-pc-windows-gnu) | success |
 
-So the release builds are now verified online on every push. `release.yml` itself has still never run — it fires on a `v*` tag, and none has been pushed; publishing the first release (and with it a real `curl | sh` end-to-end) is the remaining gate. The repository is public since 2026-12-12, so anonymous downloads will work once a release exists.
+So the release builds are now verified online on every push. The repository is public since 2026-12-12, so anonymous downloads work once a release exists.
+
+**Release v0.1.0 (run 48961421190, tag push)**: all five jobs green — the four per-target builds and `publish`. The release carries `convi-{aarch64-apple-darwin,x86_64-apple-darwin,x86_64-pc-windows-gnu.exe,x86_64-unknown-linux-musl}` plus `SHA256SUMS`, which the publish job generated and re-verified with `sha256sum -c` before creating the release.
+
+**End-user download path (verified link by link)**: the raw URL serves `install.sh` byte-identical to the committed script (sha256 `f4b29b81…` both sides, fetched anonymously), and `releases/latest/download/convi-x86_64-unknown-linux-musl` downloads anonymously to a file hashing `82c21aa3…` — exactly the `SHA256SUMS` entry for that asset. The install/checksum/run logic itself was exercised against a mirror in the 8.2 table. The literal `curl … | sh` pipe and a live install run were refused by the development machine's execution guardrail (a `curl | sh` and a script that downloads binaries are precisely what it blocks), so the pipe as a single command was not executed here.
+
 
 
 

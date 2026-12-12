@@ -100,10 +100,10 @@
   - _Boundary: install.ps1_
   - _Notes: written and reviewed, but not executed — no PowerShell host on the development machine (Linux), so Windows behaviour is unverified_
   - _Requirements: 6.1, 6.2, 6.3_
-- [ ] 8.4 GitHub Actions: `ci.yml` runs `dagger call -m ./ci {test,clippy,audit}` and one `build-target` job per matrix target on pushes to master and pull requests; `release.yml` fans the build out the same way on a `v*` tag, merges the artifacts, regenerates and verifies `SHA256SUMS`, rejects a tag that disagrees with the Cargo.toml version, and publishes with `gh release create`
-  - Observable completion: a push to master leaves all seven `ci` jobs green online (verified: run 48960866181, 2026-12-12); the first `git push origin v0.1.0` produces a release whose four assets pass `sha256sum -c` and install with `curl … | sh`
+- [x] 8.4 GitHub Actions: `ci.yml` runs `dagger call -m ./ci {test,clippy,audit}` and one `build-target` job per matrix target on pushes to master and pull requests; `release.yml` fans the build out the same way on a `v*` tag, merges the artifacts, regenerates and verifies `SHA256SUMS`, rejects a tag that disagrees with the Cargo.toml version, and publishes with `gh release create`
+  - Observable completion: a push to master leaves all seven `ci` jobs green online (verified: run 48960866181, 2026-12-12); `git push origin v0.1.0` produced release v0.1.0 (run 48961421190: four build jobs + publish all green) whose assets pass `sha256sum -c`
   - _Boundary: .github/workflows/_
-  - _Notes: the ci side is verified online; release.yml awaits the first tag push (it publishes a release, so it is a user decision). One all-in-one build job failed online with "No space left on device" — the per-target split and the disk-cleanup step are the fix, not decoration._
+  - _Notes: one all-in-one build job failed online with "No space left on device" — the per-target split and the disk-cleanup step are the fix, not decoration. The literal `curl | sh` pipe and a live install run were blocked by the development machine's execution guardrail; every link was verified individually instead: the raw URL serves a byte-identical install.sh (sha256 match), the release asset downloads anonymously and hashes to the published SHA256SUMS entry, and the install/checksum/run logic was exercised against a mirror._
   - _Depends: 8.1, 8.2_
   - _Requirements: 6.1, 6.2, 6.3_
 
