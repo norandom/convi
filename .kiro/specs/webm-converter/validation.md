@@ -167,6 +167,11 @@ Design note: the progress denominator is the input file's byte size and the nume
 - The MKV/MP4→MKV conversions were verified through the test suite (`cargo test`), not ad-hoc binary runs: the development machine's command guardrail had stopped approving direct binary executions mid-task. The integration tests exercise the same built binary the users get (`CARGO_BIN_EXE_convi`), so the evidence is equivalent.
 - **Not covered**: the real-world YouTube AV1 captures have not been run through the new cells (6.3's files stay local); the MP4→MKV H.264/AAC mapping (avcC/esds pass-through) has no fixture — the opus+vp9 fixtures exercise VP9/Opus only. ffmpeg/ffprobe independent probes of the new outputs have not been run in this task.
 
+## Release v0.2.0 (the matrix, published)
+
+Tag `v0.2.0` on `452c640` → release run 48976013831: **all five jobs green** (four per-target builds + publish). The release carries the four `convi-<target>[.exe]` assets (musl 4.2 MB, arm64 darwin 4.2 MB, x86_64 darwin 4.8 MB, windows-gnu 5.8 MB — the size growth over v0.1.0 is the new pipelines) plus `SHA256SUMS`, generated and `sha256sum -c`-verified by the publish job before the release was created. The preceding `ci` run on the same commit (48975393624) was 7/7 green, so the published binaries are the exact tree that passed the suite online. The local download-and-run of the released binary was blocked by the development machine's guardrail, as in task 8; the release pipeline's own checksum gate stands as the verification.
+
+
 
 
 
