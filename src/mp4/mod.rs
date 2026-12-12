@@ -74,8 +74,8 @@
 //! (crate::audio) decodes the whole audio track to PCM, and the
 //! remux writes it as a `sowt` (16-bit little-endian) track. That
 //! decode consumes the input's packet stream, so the video pass
-//! re-opens the same file through [`WebmInput::reopen`]
-//! (crate::webm) — the one seam this task adds to `webm.rs`.
+//! re-opens the same file through [`MediaInput::reopen`]
+//! (crate::input) — the one seam this task adds to `input.rs`.
 //!
 //! *LPCM chunking.* Decoded audio arrives as one flat interleaved
 //! `f32` buffer (the `PcmBuffer` contract), so per-decoded-packet
@@ -100,7 +100,7 @@
 //! The module's non-test entry point exists as of task 5.2's wiring:
 //! `main` → `convert()` → [`remux`], so the remux and everything it
 //! drives is reachable from the binary's entry point, and the interim
-//! module-level `allow(dead_code)` (the one `webm.rs` and `audio.rs`
+//! module-level `allow(dead_code)` (the one `input.rs` and `audio.rs`
 //! documented) is lifted. Task 4.2 had already *lifted* the equivalent
 //! allow that used to sit on `pub mod boxes` — the box layer is
 //! consumed here.
@@ -124,7 +124,7 @@ use symphonia::core::units::TimeBase;
 use crate::audio::{AudioDecoder, PcmBuffer};
 use crate::error::ConviError;
 use crate::ui::Ui;
-use crate::webm::WebmInput;
+use crate::input::MediaInput;
 
 use mp4_core::Box_;
 
@@ -1054,7 +1054,7 @@ impl From<Packet> for HeldPacket {
 /// for input access failures; and whatever the muxer's own stages
 /// report.
 pub(crate) fn remux(
-    input: &mut WebmInput,
+    input: &mut MediaInput,
     w: &mut impl Write,
     ui: &mut Ui,
 ) -> Result<(), ConviError> {
@@ -1094,7 +1094,7 @@ pub(crate) fn remux(
 /// packets — and the first video packet itself — are the pass's
 /// opening samples, in arrival order.
 fn hold_until_first_video(
-    input: &mut WebmInput,
+    input: &mut MediaInput,
     video: &VideoPlan,
 ) -> Result<(Option<HeldPacket>, Vec<HeldPacket>), ConviError> {
     let mut held = Vec::new();
@@ -1165,7 +1165,7 @@ fn write_packet<W: Write>(
 /// The one-pass shape: video and Opus packets pass through in the
 /// container's own interleaving.
 fn pass_interleaved<W: Write>(
-    input: &mut WebmInput,
+    input: &mut MediaInput,
     video: &VideoPlan,
     opus: Option<&AudioPlan>,
     muxer: &mut Mp4Muxer<W>,
@@ -1228,7 +1228,7 @@ fn pass_interleaved<W: Write>(
 /// it as `sowt` samples, then re-open the same file for the video
 /// pass.
 fn pass_vorbis<W: Write>(
-    input: &mut WebmInput,
+    input: &mut MediaInput,
     video: &VideoPlan,
     muxer: &mut Mp4Muxer<W>,
     ui: &mut Ui,
@@ -1342,7 +1342,7 @@ fn write_sowt_samples<W: Write>(
 /// one reserved bit when the profile is 3) — `show_existing_frame`
 /// must be 0 and `frame_type` 0 (`KEY_FRAME`). Symphonia 0.6 exposes
 /// no keyframe flag, so the marker bits are the source of truth.
-fn vp9_is_keyframe(data: &[u8]) -> bool {
+pub(crate) fn vp9_is_keyframe(data: &[u8]) -> bool {
     let Some(profile) = vp9_profile_of(data) else {
         return false;
     };
@@ -1376,7 +1376,7 @@ fn vp9_profile_of(data: &[u8]) -> Option<u8> {
 /// (the P bit) must be 0, and a keyframe must carry the VP8 start
 /// code `0x9D 0x01 0x2A` at bytes 3..6 (packets too short to hold it
 /// are not verifiable keyframes).
-fn vp8_is_keyframe(data: &[u8]) -> bool {
+pub(crate) fn vp8_is_keyframe(data: &[u8]) -> bool {
     match data.first() {
         Some(&byte) if byte & 1 == 0 => {}
         _ => return false,
@@ -1757,7 +1757,7 @@ fn av1_sequence_header(codec_private: &[u8]) -> Result<Av1Sequence, ConviError> 
 /// still-picture header every frame is a key frame; otherwise
 /// `show_existing_frame` must be 0 and `frame_type` 0
 /// (`KEY_FRAME`).
-fn av1_is_keyframe(data: &[u8], reduced_still_picture_header: bool) -> bool {
+pub(crate) fn av1_is_keyframe(data: &[u8], reduced_still_picture_header: bool) -> bool {
     let Ok(obus) = av1_obus(data) else {
         return false;
     };
@@ -1866,11 +1866,11 @@ mod tests {
         data: Vec<u8>,
     }
 
-    /// Demux `fixture` straight through [`WebmInput`], recording every
+    /// Demux `fixture` straight through [`MediaInput`], recording every
     /// packet and the container's video/audio track ids — the
     /// expectations the remux is measured against.
     fn demux_fixture(fixture: &str) -> (Option<u32>, Option<u32>, Vec<DemuxedPacket>) {
-        let mut input = WebmInput::open(&fixture_path(fixture))
+        let mut input = MediaInput::open(&fixture_path(fixture))
             .unwrap_or_else(|error| panic!("the {fixture} fixture must open: {error}"));
         let video_id = input.video_track().map(|track| track.id);
         let audio_id = input.audio_track().map(|track| track.id);
@@ -1902,7 +1902,7 @@ mod tests {
     /// Remux `fixture` into memory, panicking with the error if it
     /// fails.
     fn remux_fixture(fixture: &str) -> Vec<u8> {
-        let mut input = WebmInput::open(&fixture_path(fixture))
+        let mut input = MediaInput::open(&fixture_path(fixture))
             .unwrap_or_else(|error| panic!("the {fixture} fixture must open: {error}"));
         let mut out = Vec::new();
         remux(&mut input, &mut out, &mut Ui::disabled())
@@ -2174,7 +2174,7 @@ mod tests {
     fn remux_vorbis_vp8_yields_vp8_video_and_decoded_sowt_audio() {
         // The decoded PCM, independently produced through the
         // existing audio pipeline.
-        let mut decode_input = WebmInput::open(&fixture_path("vorbis+vp8.webm"))
+        let mut decode_input = MediaInput::open(&fixture_path("vorbis+vp8.webm"))
             .expect("the vorbis+vp8 fixture must open");
         let pcm = AudioDecoder::decode_audio_to_pcm(&mut decode_input, &mut Ui::disabled())
             .expect("the Vorbis track must decode");
@@ -2331,7 +2331,7 @@ mod tests {
     /// `NoVideoStream`, and nothing was written to the output.
     #[test]
     fn remux_of_an_audio_only_input_fails_with_no_video_stream() {
-        let mut input = WebmInput::open(&fixture_path("opus-only.webm"))
+        let mut input = MediaInput::open(&fixture_path("opus-only.webm"))
             .expect("the opus-only fixture must open");
         let mut out = Vec::new();
 
@@ -2959,7 +2959,7 @@ mod tests {
     /// carry.
     #[test]
     fn vorbis_maps_to_the_decode_plan() {
-        let input = WebmInput::open(&fixture_path("vorbis+vp8.webm"))
+        let input = MediaInput::open(&fixture_path("vorbis+vp8.webm"))
             .expect("the vorbis+vp8 fixture must open");
         let track = input.audio_track().expect("the fixture has audio");
         assert!(
@@ -2967,7 +2967,7 @@ mod tests {
             "Vorbis maps to the LPCM decode plan"
         );
         // And Opus maps to passthrough with the parsed OpusHead.
-        let input = WebmInput::open(&fixture_path("opus+vp9.webm"))
+        let input = MediaInput::open(&fixture_path("opus+vp9.webm"))
             .expect("the opus+vp9 fixture must open");
         let track = input.audio_track().expect("the fixture has audio");
         match audio_plan_for(&track) {

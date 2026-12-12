@@ -1,10 +1,10 @@
 # convi
 
-**One command, one file: turn WebM recordings into MP3 or MP4.**
+**One command, one file: convert WebM, MP4 and MP3 media between the common containers.**
 
 `convi` is a small counterpart to the ffmpeg command line for one everyday job:
-you recorded a WebM file (a YouTube capture, a screen recorder, a browser
-download) and you want a normal `.mp3` or `.mp4` out of it — without installing
+you have a recording (a YouTube capture, a screen recorder, a browser
+download, a music file) and you want it in a normal format — without installing
 ffmpeg, codec packs, or anything else. One self-contained executable, no
 flags to learn.
 
@@ -41,13 +41,23 @@ pipeline locally with `dagger call -m ./ci ci`.)
 ```sh
 convi input.webm output.mp3   # audio only: MP3, 192 kbps, 44.1 kHz stereo
 convi input.webm output.mp4   # video + audio: fast-start MP4
+convi input.mp4 output.mkv    # video + audio: re-wrapped into Matroska
+convi input.mp3 output.ogg    # audio only: Ogg Vorbis, ~160 kbps VBR
 ```
 
-- The output format comes from the output extension: `.mp3` or `.mp4`.
-  Anything else is a usage error, and the input is never touched.
-- Defaults are deliberately simple: MP3 is 192 kbps CBR at 44.1 kHz stereo;
+- The input is detected from its content — WebM/Matroska, MP4 or MP3 —
+  whatever the file is named; the output format comes from the output
+  extension: `.mp3`, `.mp4`, `.ogg` or `.mkv`. Anything else is a usage
+  error, and the input is never touched.
+- Not every pair converts: WebM feeds all four targets, an MP4 input
+  becomes MP3, Ogg or MKV, and an MP3 input becomes Ogg. A pair convi
+  refuses fails with a message saying why (a same-format conversion, or
+  an audio-only file asked for a video container).
+- Defaults are deliberately simple: MP3 is 192 kbps CBR at 44.1 kHz
+  stereo; Ogg Vorbis is `-q5` (~160 kbps VBR) at the source's own rate;
   MP4 keeps the original video track (AV1, VP9 or VP8) and audio track
-  (Opus), or stores Vorbis audio as uncompressed PCM.
+  (Opus), or stores Vorbis audio as uncompressed PCM; MKV passes the
+  video and audio samples through untouched.
 - Output is written atomically: a partial file is never left behind, and a
   failed conversion cannot damage the file you already had.
 - Exit codes: `0` success, `1` conversion failure (message on stderr),
@@ -71,7 +81,10 @@ format job is delegated:
 | Decoding Vorbis audio | symphonia |
 | Resampling to 44.1 kHz stereo | [rubato](https://github.com/HEnquist/rubato) |
 | Encoding MP3 | [rusty_mp3](https://github.com/Remade-With-Rust/remade_ffmpeg_rs) — the first pure-Rust MP3 encoder, LAME-style gapless tags |
+| Encoding Ogg Vorbis | [rusty_vorbis](https://github.com/Remade-With-Rust/remade_ffmpeg_rs) — the first pure-Rust Vorbis encoder |
+| Ogg container pages | [ogg](https://github.com/RustAudio/ogg) |
 | Writing the MP4 container | [mp4-core](https://github.com/WyattAu/mp4-core) |
+| Writing the MKV container | [broadcast-matroska](https://github.com/fishloa/rust-broadcast) |
 | CLI parsing and errors | [clap](https://github.com/clap-rs/clap), [thiserror](https://github.com/dtolnay/thiserror) |
 
 No ffmpeg, no libav, no GStreamer, no LAME binary, no system codec packs —

@@ -2,13 +2,13 @@
 //!
 //! [`AudioDecoder`] is the MP3 pipeline's decode stage (design.md,
 //! "Components and Interfaces" — AudioDecoder): it takes an opened
-//! [`WebmInput`] and decodes the container's selected audio track to PCM,
+//! [`MediaInput`] and decodes the container's selected audio track to PCM,
 //! handing the MP3 pipeline (task 3.2) a [`PcmBuffer`]. This module's
-//! contract is `decode_audio_to_pcm(&WebmInput) -> Result<PcmBuffer,
+//! contract is `decode_audio_to_pcm(&MediaInput) -> Result<PcmBuffer,
 //! ConviError>` as written in the design document, with the one type
 //! reality symphonia 0.6 imposes: packet iteration requires `&mut` access
 //! to the format reader (`FormatReader::next_packet(&mut self)`), so the
-//! parameter is `&mut WebmInput` — the same reader `WebmInput::open`
+//! parameter is `&mut MediaInput` — the same reader `MediaInput::open`
 //! already holds, re-opened nowhere.
 //!
 //! Failure mapping (the crate-wide `ConviError` vocabulary, task 1.4):
@@ -46,7 +46,7 @@
 //! `main` → `convert()` → `decode_audio_to_pcm`, so the whole
 //! demux-and-decode chain is reachable from the binary's entry point
 //! and the interim, documented `allow(dead_code)` this module carried
-//! (the one `error.rs` and `webm.rs` established) is lifted.
+//! (the one `error.rs` and `input.rs` established) is lifted.
 
 use symphonia::core::codecs::CodecParameters;
 use symphonia::core::codecs::audio::{
@@ -60,7 +60,7 @@ use symphonia_opus::OpusDecoder;
 
 use crate::error::ConviError;
 use crate::ui::Ui;
-use crate::webm::WebmInput;
+use crate::input::MediaInput;
 
 /// The MP3 pipeline's audio decode stage (design.md, "Components and
 /// Interfaces" — AudioDecoder).
@@ -75,7 +75,7 @@ impl AudioDecoder {
     /// Decode the input's selected audio track to interleaved PCM at the
     /// source sample rate (task 3.1; §2.1's audio track content).
     ///
-    /// The selected track is [`WebmInput::audio_track`]'s — the container's
+    /// The selected track is [`MediaInput::audio_track`]'s — the container's
     /// first audio track; every other track's packets are demuxed and
     /// skipped. The decoded samples accumulate interleaved into the
     /// returned [`PcmBuffer`], whose rate and channel count come from the
@@ -89,7 +89,7 @@ impl AudioDecoder {
     /// (§5.1), `Decode` for everything malformed along the way (§5.1), and
     /// `Io` for input-access failures (§1.2).
     pub(crate) fn decode_audio_to_pcm(
-        input: &mut WebmInput,
+        input: &mut MediaInput,
         ui: &mut Ui,
     ) -> Result<PcmBuffer, ConviError> {
         // §2.2 — the container's MP3-relevant stream is its audio track;
@@ -320,7 +320,7 @@ mod tests {
     }
 
     /// A scratch path unique to this test run, under the system temp dir
-    /// (the same scheme as the `webm.rs` tests: the process id separates
+    /// (the same scheme as the `input.rs` tests: the process id separates
     /// concurrent runs, the per-test `tag` separates the tests within one).
     fn temp_path(tag: &str) -> PathBuf {
         std::env::temp_dir().join(format!("convi-audio-{}-{tag}", std::process::id()))
@@ -330,7 +330,7 @@ mod tests {
     /// fails: the happy-path tests share the open-and-decode sequence.
     /// The UI is the silent one — a decode under test draws nothing.
     fn decode_fixture(name: &str) -> PcmBuffer {
-        let mut input = WebmInput::open(&fixture_path(name))
+        let mut input = MediaInput::open(&fixture_path(name))
             .unwrap_or_else(|error| panic!("the {name} fixture must open as WebM: {error}"));
         AudioDecoder::decode_audio_to_pcm(&mut input, &mut Ui::disabled())
             .unwrap_or_else(|error| panic!("the {name} fixture must decode: {error}"))
@@ -342,7 +342,7 @@ mod tests {
     /// `Debug`, and `PcmBuffer` intentionally carries no `Debug` (its
     /// sample vector is noise in test output) — so this helper turns an
     /// unexpected success into the same panic an `expect` would produce.
-    fn decode_failure(input: &mut WebmInput) -> ConviError {
+    fn decode_failure(input: &mut MediaInput) -> ConviError {
         match AudioDecoder::decode_audio_to_pcm(input, &mut Ui::disabled()) {
             Ok(_) => panic!("decoding must fail, but produced PCM"),
             Err(error) => error,
@@ -418,7 +418,7 @@ mod tests {
     /// at all — the error fires before any pipeline stage writes.
     #[test]
     fn decoding_input_without_an_audio_stream_fails_with_no_audio_stream() {
-        let mut input = WebmInput::open(&fixture_path("vp9-only.webm"))
+        let mut input = MediaInput::open(&fixture_path("vp9-only.webm"))
             .expect("the vp9-only fixture must open as WebM");
 
         let error = decode_failure(&mut input);
@@ -458,7 +458,7 @@ mod tests {
         let path = temp_path("corrupt-opus.webm");
         std::fs::write(&path, corrupted).expect("the scratch file must be writable");
 
-        let mut input = WebmInput::open(&path)
+        let mut input = MediaInput::open(&path)
             .unwrap_or_else(|error| panic!("the corrupted fixture must still open: {error}"));
         let result = AudioDecoder::decode_audio_to_pcm(&mut input, &mut Ui::disabled());
 

@@ -117,6 +117,29 @@
   - _Boundary: src/ui.rs, src/webm.rs, src/audio.rs, src/mp3.rs, src/mp4/mod.rs, src/convert.rs_
   - _Requirements: 5.3, 5.4_
 
+- [x] 10. Multi-directional conversion matrix
+- [x] 10.1 Generalize the input layer: `src/webm.rs` → `src/input.rs`, `WebmInput` → `MediaInput`; symphonia's probe accepts Matroska/WebM, ISO-MP4 and raw MP3 (content-probed, not extension-guessed); `Container` exposes the row of the matrix; `InvalidWebm` widens to `InvalidInput` ("not a supported media container")
+  - Observable completion: opening each of the three containers via `MediaInput::open` reports the right `Container`; an Ogg file (a format written but not read) fails with the new diagnostic
+  - _Boundary: src/input.rs, src/error.rs_
+  - _Requirements: 7.1_
+- [x] 10.2 The dispatch matrix: `Target` grows `Ogg` and `Mkv` (from the `.ogg`/`.mkv` extensions, usage errors for anything else, exit 2 before the input is read); `matrix_check(container, target)` refuses the unsupported cells after the probe with diagnostics naming why (exit 1, no output file)
+  - Observable completion: `tests/matrix.rs::the_refused_matrix_cells_fail_with_clear_diagnostics` pins mp3→mp4, mp3→mkv, mp4→mp4 and mp3→mp3
+  - _Boundary: src/convert.rs, src/cli.rs_
+  - _Requirements: 7.2, 7.3_
+- [x] 10.3 The Ogg pipeline (`src/ogg.rs`): the audio decode is container-agnostic; rusty_vorbis encodes at the source's rate and channel count (no resampling on this path — one lossy stage less) at `-q5` (~160 kbps VBR); the `ogg` crate pages the packets (each Vorbis header alone on its page, EOS on the last)
+  - Observable completion: `webm_to_ogg_yields_a_vorbis_track` (48 kHz stereo from Opus) and `mp3_to_ogg_yields_a_vorbis_track` (44.1 kHz stereo from MP3) probe back through symphonia's Ogg reader
+  - _Boundary: src/ogg.rs_
+  - _Requirements: 7.2, 7.4, 7.5_
+- [x] 10.4 The Matroska pipeline (`src/mkv.rs`): pass-through remux over `broadcast-matroska`'s writer (SeekHead and Duration patched in place) — codec IDs and CodecPrivate carry over for WebM inputs; MP4 inputs translate (`avcC`/`av1C`/`esds` as-is, `dOps` rebuilt into the `OpusHead`); symphonia's ISO-MP4 reader leaves VP8/VP9/AV1 entries unnamed (its documented limitation), so the remux sniffs the codec from the first video packet's own keyframe marker, holding packets until then; H.264 keyframes read the first NAL type through the `avcC` length prefix; timestamps convert track-timebase → ns → Matroska ticks; subtitle/attachment tracks keep their track-id slots and have their packets skipped
+  - Observable completion: `webm_to_mkv_preserves_both_streams` and `mp4_to_mkv_preserves_both_streams` round-trip through symphonia's Matroska reader with both tracks at the source's geometry and rate
+  - _Boundary: src/mkv.rs_
+  - _Requirements: 7.2, 7.4, 7.5_
+- [x] 10.5 Integration suite `tests/matrix.rs`: every matrix cell through the built binary, each output probed with an independent symphonia reader, the refused cells pinned, and an Ogg input's rejection pinned
+  - Observable completion: `cargo test --test matrix` — 7 tests green
+  - _Boundary: tests/matrix.rs_
+  - _Depends: 10.1–10.4_
+  - _Requirements: 7.1–7.5_
+
 ## Implementation Notes
 - Symphonia 0.6.1 has no `opus` feature; Opus decode comes from `symphonia-opus` 0.1.3 (pure Rust, MPL-2.0, forbid(unsafe)). Task 3.1 must build a custom `CodecRegistry` (Symphonia defaults + Opus registered at `Tier::Fallback`).
 - rusty_mp3 API (v1.2.5): `Mp3Encoder::new(Mp3EncoderConfig { bitrate_kbps: 192, .. })`, `push_pcm_f32(interleaved, channels, sample_rate)` (first push fixes 44.1 kHz stereo MPEG-1 Layer III), drain via `next_packet` handling `Error::Again`/`Error::Eof`, `finish()` writes the LAME-tag gapless frame. Also exposes `Mp3Decoder` for round-trip testing.

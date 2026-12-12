@@ -99,7 +99,7 @@
 //! `main` → `convert()` → `Mp3Encoder::encode_mp3`, so this stage is
 //! reachable from the binary's entry point and the interim, documented
 //! `allow(dead_code)` this module carried (the one `error.rs`,
-//! `webm.rs`, and `audio.rs` established) is lifted.
+//! `input.rs`, and `audio.rs` established) is lifted.
 
 use std::io::Write;
 
@@ -294,7 +294,7 @@ mod tests {
     use super::*;
     use crate::audio::{AudioDecoder, PcmBuffer};
     use crate::error::ConviError;
-    use crate::webm::WebmInput;
+    use crate::input::MediaInput;
     use std::io::{self, Write};
     use std::path::PathBuf;
 
@@ -310,7 +310,7 @@ mod tests {
     /// one consumes (task 3.1's decoder over task 2.1's demuxer),
     /// panicking with the error if any step fails.
     fn decode_fixture(name: &str) -> PcmBuffer {
-        let mut input = WebmInput::open(&fixture_path(name))
+        let mut input = MediaInput::open(&fixture_path(name))
             .unwrap_or_else(|error| panic!("the {name} fixture must open as WebM: {error}"));
         AudioDecoder::decode_audio_to_pcm(&mut input, &mut Ui::disabled())
             .unwrap_or_else(|error| panic!("the {name} fixture must decode: {error}"))

@@ -17,8 +17,8 @@
 //! is an honest, monotonic progress measure for both pipelines (the MP3
 //! decode and the MP4 remux are both single passes over the file; the
 //! Vorbis MP4 shape is two passes, each with its own labeled bar). The
-//! numerator comes from [`WebmInput::bytes_consumed`]
-//! ([`crate::webm`]), which counts inside the reader symphonia actually
+//! numerator comes from [`MediaInput::bytes_consumed`]
+//! ([`crate::input`]), which counts inside the reader symphonia actually
 //! pulls from — never a guess from packet timestamps.
 
 use std::io::{self, IsTerminal, Write};

@@ -31,11 +31,13 @@ pub enum ConviError {
     #[error("cannot access the input or output file: {0}")]
     Io(#[from] io::Error),
 
-    /// The input file is not a valid WebM container (§1.3).
-    #[error("the input file is not a valid WebM container: {detail}")]
-    InvalidWebm { detail: String },
+    /// The input file is not a container convi reads (§1.3, generalized
+    /// beyond WebM by the multi-format matrix): WebM/Matroska, MP4 and
+    /// MP3 are the accepted inputs.
+    #[error("the input file is not a supported media container: {detail}")]
+    InvalidInput { detail: String },
 
-    /// The input has no audio stream to extract for an MP3 output (§2.2).
+    /// The input has no audio stream to extract for an audio output (§2.2).
     #[error("no audio stream found in input; cannot produce MP3")]
     NoAudioStream,
 
@@ -56,8 +58,10 @@ pub enum ConviError {
     #[error("failed to encode MP3 audio: {detail}")]
     Encode { detail: String },
 
-    /// Building the MP4 output failed (§5.1).
-    #[error("failed to build the MP4 output: {detail}")]
+    /// Building an output container failed (§5.1); `detail` names the
+    /// stage that failed. Originally the MP4 remux alone (task 4.2),
+    /// now also the Matroska remux.
+    #[error("failed to build the output container: {detail}")]
     Mux { detail: String },
 
     /// Writing the output file failed (§5.1, §5.2); `path` names the file
@@ -81,7 +85,7 @@ impl ConviError {
     pub fn exit_code(&self) -> i32 {
         match self {
             Self::Io(_)
-            | Self::InvalidWebm { .. }
+            | Self::InvalidInput { .. }
             | Self::NoAudioStream
             | Self::NoVideoStream
             | Self::UnsupportedCodec { .. }
@@ -107,7 +111,7 @@ pub(crate) fn example_variants() -> Vec<ConviError> {
             std::io::ErrorKind::NotFound,
             "no such file or directory",
         )),
-        ConviError::InvalidWebm {
+        ConviError::InvalidInput {
             detail: "EBML probe failed".to_owned(),
         },
         ConviError::NoAudioStream,

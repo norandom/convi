@@ -65,28 +65,68 @@ use crate::audio::AudioDecoder;
 use crate::error::ConviError;
 use crate::mp3::Mp3Encoder;
 use crate::mp4;
+use crate::mkv;
+use crate::ogg;
 use crate::ui::Ui;
-use crate::webm::WebmInput;
+use crate::input::{Container, MediaInput};
 
-/// The format one conversion produces (design.md, "CLI": `enum Target
-/// { Mp3, Mp4 }` — from output extension; §4.2).
+/// The format one conversion produces (§4.2): from the output extension.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Target {
     /// An MP3 audio file: the input's audio track decoded to PCM,
     /// resampled, and encoded (§2.1).
     Mp3,
-    /// An MP4 video file: the input remuxed — video passed through,
-    /// audio preserved (§3.1, §3.2).
+    /// An MP4 video file: the WebM/Matroska input remuxed — video passed
+    /// through, audio preserved (§3.1, §3.2).
     Mp4,
+    /// An Ogg Vorbis audio file: the input's audio track decoded to PCM
+    /// and encoded (VBR ~160 kbps at `-q5`).
+    Ogg,
+    /// A Matroska video file: the input remuxed — video and audio passed
+    /// through into the Matroska container.
+    Mkv,
+}
+
+/// The conversion matrix: which (container, target) pairs the converter
+/// runs, and the error for the pairs it refuses. MP3 and MP4 inputs can
+/// become audio outputs (their audio decodes); MP4 and WebM inputs can
+/// become MKV (their samples pass through); the MP4 remux stays
+/// WebM-only, and a raw-MP3 input has nothing a video container could
+/// carry.
+fn matrix_check(container: Container, target: Target) -> Result<(), ConviError> {
+    let refuse = |codec: String| ConviError::UnsupportedCodec { codec };
+    match (container, target) {
+        // A WebM/Matroska input feeds every target: the two original
+        // pipelines plus the Ogg encode and the Matroska rewrite.
+        (Container::Mkv, Target::Mp3 | Target::Mp4 | Target::Ogg | Target::Mkv) => Ok(()),
+        // An MP4 input's audio decodes, and its samples remux into
+        // Matroska; writing it back as MP4 has nothing to convert.
+        (Container::Mp4, Target::Mp3 | Target::Ogg | Target::Mkv) => Ok(()),
+        (Container::Mp4, Target::Mp4) => Err(refuse(
+            "the input is already MP4; the MP4 pipeline reads WebM inputs".to_owned(),
+        )),
+        // A raw MP3 input's audio decodes into Ogg; it carries no video
+        // and no samples worth re-wrapping.
+        (Container::Mp3, Target::Ogg) => Ok(()),
+        (Container::Mp3, Target::Mp3) => Err(refuse(
+            "the input is already MP3; the MP3 pipeline reads WebM or MP4 inputs".to_owned(),
+        )),
+        (Container::Mp3, Target::Mp4 | Target::Mkv) => Err(refuse(
+            "an MP3 input carries audio only; a video container needs a WebM or MP4 \
+             input"
+                .to_owned(),
+        )),
+    }
 }
 
 impl Target {
     /// Infer the target format from the output path's extension (§4.2).
     ///
-    /// `.mp3` maps to [`Target::Mp3`] and `.mp4` to [`Target::Mp4`],
-    /// case-insensitively — the extension names a format, not a
-    /// filename to preserve, and `out.MP3` converts like `out.mp3`.
-    /// Every other shape is the usage error of §4.3, returned as
+    /// `.mp3` maps to [`Target::Mp3`], `.mp4` to [`Target::Mp4`], `.ogg`
+    /// to [`Target::Ogg`] and `.mkv` to [`Target::Mkv`], case-
+    /// insensitively — the extension names a format, not a filename to
+    /// preserve, and `out.MP3` converts like `out.mp3`. Every other
+    /// shape is the usage error of §4.3, returned as
     /// [`ConvertError::Usage`] with a `detail` naming what was found:
     /// an unknown extension (e.g. `.xyz`, or `.bak` after
     /// `out.mp3.bak`) or the absence of one (`out` — and the dotfile
@@ -104,7 +144,7 @@ impl Target {
         let Some(extension) = extension else {
             return Err(ConvertError::Usage {
                 detail: "the output file has no file extension; the output \
-                         file extension must be `.mp3` or `.mp4`"
+                         file extension must be `.mp3`, `.mp4`, `.ogg` or `.mkv`"
                     .to_owned(),
             });
         };
@@ -112,10 +152,12 @@ impl Target {
         match extension.to_ascii_lowercase().as_str() {
             "mp3" => Ok(Target::Mp3),
             "mp4" => Ok(Target::Mp4),
+            "ogg" => Ok(Target::Ogg),
+            "mkv" => Ok(Target::Mkv),
             _ => Err(ConvertError::Usage {
                 detail: format!(
                     "unsupported output file extension `.{extension}`; the output \
-                     file extension must be `.mp3` or `.mp4`"
+                     file extension must be `.mp3`, `.mp4`, `.ogg` or `.mkv`"
                 ),
             }),
         }
@@ -180,7 +222,7 @@ impl ConvertError {
 /// The order of operations is the contract: the extension is validated
 /// **before** the input is opened, so an unsupported extension fails
 /// with [`Usage`](ConvertError::Usage) without any input read (§4.3);
-/// only then does [`WebmInput::open`] surface the input failures of
+/// only then does [`MediaInput::open`] surface the input failures of
 /// §1.2/§1.3, and only then is any output file created.
 ///
 /// The output lands through the atomic-write pattern of the module
@@ -202,15 +244,22 @@ pub(crate) fn convert(input: &Path, output: &Path) -> Result<(), ConvertError> {
     ui.stage(&format!("opening {}", input.display()));
 
     // §1.2/§1.3 — only a well-formed invocation pays for the input:
-    // missing/unreadable input surfaces as `Io`, a non-WebM container
-    // as `InvalidWebm` (both `Conversion`, exit 1).
-    let mut webm = WebmInput::open(input)?;
+    // missing/unreadable input surfaces as `Io`, an unrecognized
+    // container as `InvalidInput` (both `Conversion`, exit 1).
+    let mut media = MediaInput::open(input)?;
+
+    // The conversion matrix: the probed container against the output
+    // target. A pair the matrix refuses is a conversion failure (the
+    // container is only knowable after opening — a usage error cannot
+    // see it), with a diagnostic that says which inputs the target
+    // accepts.
+    matrix_check(media.container(), target)?;
 
     // The atomic-write pattern (§2.3, §5.2): the pipeline writes the
     // sibling `.part` file, success renames it into place, and failure
     // deletes it.
     let part = part_path(output);
-    match write_part(target, &mut webm, &mut ui, &part) {
+    match write_part(target, &mut media, &mut ui, &part) {
         Ok(()) => match rename_into_place(&part, output) {
             Ok(()) => {
                 // The one success line convi prints, and only to a
@@ -280,7 +329,7 @@ fn part_path(output: &Path) -> PathBuf {
 /// which owns the file's lifecycle.
 fn write_part(
     target: Target,
-    input: &mut WebmInput,
+    input: &mut MediaInput,
     ui: &mut Ui,
     part: &Path,
 ) -> Result<(), ConviError> {
@@ -294,18 +343,29 @@ fn write_part(
     })?;
 
     let pipeline = match target {
-        Target::Mp3 => {
+        Target::Mp3 | Target::Ogg => {
             // §2.1 — the whole audio track decodes to PCM first, then
             // encodes to the writer (the decode consumes the input's
             // packet stream, which no later stage of this pipeline
             // needs).
             let pcm = AudioDecoder::decode_audio_to_pcm(input, ui)?;
-            Mp3Encoder::encode_mp3(&pcm, &mut writer, ui)
+            match target {
+                Target::Mp3 => Mp3Encoder::encode_mp3(&pcm, &mut writer, ui),
+                Target::Ogg => ogg::encode_ogg(&pcm, &mut writer, ui),
+                // The match arm's own pair is the only other inhabitant.
+                _ => unreachable!("the arm above covers every audio target"),
+            }
         }
         Target::Mp4 => {
             // §3.1, §3.2 — the remux drives the muxer itself, from the
             // input's packets straight into the writer.
             mp4::remux(input, &mut writer, ui)
+        }
+        Target::Mkv => {
+            // The Matroska remux: video and audio pass through into the
+            // new container (MP4 inputs' sample-entry data is
+            // translated, Matroska inputs' carries over as-is).
+            mkv::remux(input, &mut writer, ui)
         }
     };
 

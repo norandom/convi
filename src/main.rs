@@ -19,10 +19,12 @@ mod audio;
 mod cli;
 mod convert;
 mod error;
+mod input;
+mod mkv;
 mod mp3;
 mod mp4;
+mod ogg;
 mod ui;
-mod webm;
 
 use std::io::{self, Write};
 use std::process;

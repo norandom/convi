@@ -447,7 +447,7 @@ fn non_webm_input_fails_with_the_invalid_container_diagnostic() {
         "the diagnostic must carry the error: prefix; got:\n{stderr}"
     );
     assert!(
-        stderr.contains("not a valid WebM container"),
+        stderr.contains("not a supported media container"),
         "the diagnostic must name the invalid-container problem (§1.3); got:\n{stderr}"
     );
     assert!(
@@ -573,7 +573,7 @@ fn mid_conversion_failure_removes_the_partial_output() {
          lifecycle began; got:\n{stderr}"
     );
     assert!(
-        !stderr.contains("not a valid WebM container"),
+        !stderr.contains("not a supported media container"),
         "the corrupted copy must pass the probe — a probe failure would make this test pass for \
          the wrong reason; got:\n{stderr}"
     );

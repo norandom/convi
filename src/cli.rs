@@ -15,16 +15,19 @@ use std::path::PathBuf;
 
 use clap::Parser;
 
-/// Convert a WebM recording to MP3 audio or MP4 video.
+/// Convert WebM, MP4 or MP3 media to another format.
 ///
 /// The output format is inferred from the output file extension: `.mp3`
-/// produces an MP3 audio file, `.mp4` an MP4 video file.
+/// and `.ogg` produce audio files, `.mp4` and `.mkv` video files.
+/// Which inputs feed which outputs is the converter's matrix —
+/// `convi input output` names both and a refused pair fails with a
+/// diagnostic saying why.
 #[derive(Parser, Debug)]
 #[command(name = "convi", version, about, long_about = None)]
 pub struct Args {
-    /// Input WebM file
+    /// Input file (WebM/Matroska, MP4 or MP3)
     pub input: PathBuf,
 
-    /// Output file; format inferred from extension (.mp3 | .mp4)
+    /// Output file; format inferred from extension (.mp3 | .mp4 | .ogg | .mkv)
     pub output: PathBuf,
 }

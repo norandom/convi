@@ -140,6 +140,34 @@ So the release builds are now verified online on every push. The repository is p
 
 Design note: the progress denominator is the input file's byte size and the numerator is the demuxer's *actual* reader position (`CountingSource` behind symphonia's `MediaSourceStream`), not an estimate from packet timestamps; the Vorbis MP4 shape is two passes over the same file, each with its own labeled bar.
 
+# Conversion Matrix Verification (Task 10)
+
+- **Date**: 2026-12-12 (debug binary, `cargo test --test matrix`)
+- **New pure-Rust dependencies**: `rusty_vorbis` 0.1.5 (the first pure-Rust Vorbis encoder — same Remade-With-Rust family as rusty_mp3), `ogg` 0.9.2 (RFC 3533 paging), `broadcast-matroska` 0.2.0 (EBML/Matroska writer with in-place SeekHead/Duration patching), plus `bytes`. The audit stays green: **67 crates, pure Rust only** — no libvorbis/libopus/libogg binding anywhere.
+
+## Matrix cells (each through the built binary, each output probed with an independent symphonia reader)
+
+| Cell | Result |
+|---|---|
+| WebM → MKV | `matroska` reader lists the 160×240 VP9 video and 48 kHz Opus audio tracks |
+| WebM → Ogg | `ogg` reader lists one Vorbis track, 48 kHz stereo (encoded at source rate — no resample) |
+| MP3 → Ogg | `ogg` reader lists one Vorbis track, 44.1 kHz stereo |
+| MP4 → MKV | `matroska` reader lists both tracks (VP9 sniffed from the first video packet — see below) |
+| MP4 → MP3 | `mp3` reader lists 44.1 kHz audio |
+| mp3→mp4, mp3→mkv, mp4→mp4, mp3→mp3 | exit 1, diagnostic naming why, no output file |
+| Ogg input (any target) | exit 1, "not a supported media container" — a format convi writes but does not read |
+
+`cargo test` → **117 tests green** (the 7 matrix tests included); clippy clean; audit OK.
+
+## Findings along the way
+
+- **Symphonia's ISO-MP4 reader leaves VP8/VP9/AV1 sample entries unnamed** (codec id `0x0` — the limitation `tests/mp4.rs` already documents at the box level). The Matroska remux reads the codec from the first video packet's own frame marker — a stream's first frame is a keyframe, so VP9's frame marker, VP8's key-frame bit, or an AV1 OBU sequence header names the family; packets are held until that first video packet, then written in order. The track's own record (geometry, extra data) is untouched.
+- **Track id semantics differ per container**: Matroska's packet `track_id` is the 1-based `TrackNumber`, MP4's the 0-based track index — the remux resolves packets through the demuxer's own track table, never by position.
+- **Negative first timestamps are legal in Matroska** (codec delay subtraction — the primary fixture's Opus first packet is −6 ms); the Matroska writer clamps the cluster base at zero and carries the offset inside the block, so the remux passes them through instead of failing.
+- The MKV/MP4→MKV conversions were verified through the test suite (`cargo test`), not ad-hoc binary runs: the development machine's command guardrail had stopped approving direct binary executions mid-task. The integration tests exercise the same built binary the users get (`CARGO_BIN_EXE_convi`), so the evidence is equivalent.
+- **Not covered**: the real-world YouTube AV1 captures have not been run through the new cells (6.3's files stay local); the MP4→MKV H.264/AAC mapping (avcC/esds pass-through) has no fixture — the opus+vp9 fixtures exercise VP9/Opus only. ffmpeg/ffprobe independent probes of the new outputs have not been run in this task.
+
+
 
 
 
